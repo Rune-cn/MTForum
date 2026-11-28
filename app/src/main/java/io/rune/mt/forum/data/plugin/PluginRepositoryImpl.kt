@@ -11,6 +11,8 @@ import io.rune.mt.forum.domain.plugin.PluginManifest
 import io.rune.mt.forum.domain.plugin.PluginPackage
 import io.rune.mt.forum.domain.plugin.PluginRepository
 import io.rune.mt.forum.domain.plugin.PluginRepositoryConfig
+import io.rune.mt.forum.domain.plugin.PluginLogEntry
+import io.rune.mt.forum.domain.plugin.PluginLogLevel
 import io.rune.mt.forum.domain.plugin.PluginRunRecord
 import io.rune.mt.forum.domain.plugin.PluginRunResult
 import java.util.concurrent.TimeUnit
@@ -76,6 +78,12 @@ class PluginRepositoryImpl(
     override val repositoryConfig: Flow<PluginRepositoryConfig> =
         dataStore.data.map { prefs -> decodeConfig(prefs[KEY_CONFIG]) }
 
+    override val pluginLogs: Flow<List<PluginLogEntry>> =
+        dataStore.data.map { prefs -> decodeLogs(prefs[KEY_LOG]) }
+
+    override val pluginLogLevel: Flow<PluginLogLevel> =
+        dataStore.data.map { prefs -> decodeLogLevel(prefs[KEY_LOG_LEVEL]) }
+
     override val runRecords: Flow<Map<String, PluginRunRecord>> =
         dataStore.data.map { prefs -> decodeRecords(prefs[KEY_RUNTIME]) }
 
@@ -140,7 +148,7 @@ class PluginRepositoryImpl(
                 PluginRunResult(ok = false, message = error.message ?: "运行失败")
             }
         }
-        recordRun(id, result)
+        recordRun(id, manifest.name, result)
         result
     }
 
@@ -190,6 +198,7 @@ class PluginRepositoryImpl(
         scripts.forEach { plugin ->
             try {
                 val result = runner.runOnAppStart(plugin.manifest)
+                runCatching { recordRun(plugin.manifest.id, plugin.manifest.name, result) }
                 Timber.tag(TAG).i(
                     "onAppStart %s ok=%s %s",
                     plugin.manifest.id,
@@ -294,7 +303,7 @@ class PluginRepositoryImpl(
         }
     }
 
-    private suspend fun recordRun(id: String, result: PluginRunResult) {
+    private suspend fun recordRun(id: String, name: String, result: PluginRunResult) {
         dataStore.edit { prefs ->
             val records = decodeRecords(prefs[KEY_RUNTIME]).toMutableMap()
             records[id] = PluginRunRecord(
@@ -305,6 +314,20 @@ class PluginRepositoryImpl(
             )
             prefs[KEY_RUNTIME] = json.encodeToString(RECORDS_SERIALIZER, records.toMap())
         }
+        // Mirror the outcome into the filterable log: one summary line at INFO/ERROR, plus every
+        // script line at DEBUG so the "详细" level really is detailed.
+        val now = clock()
+        val summary = PluginLogEntry(
+            pluginId = id,
+            pluginName = name,
+            level = if (result.ok) PluginLogLevel.INFO else PluginLogLevel.ERROR,
+            message = result.message.take(MAX_MESSAGE_CHARS),
+            at = now,
+        )
+        val details = result.log.map { line ->
+            PluginLogEntry(pluginId = id, pluginName = name, level = PluginLogLevel.DEBUG, message = line, at = now)
+        }
+        appendPluginLog(listOf(summary) + details)
     }
 
     /** Rejects a manifest that could never work, before anything is written. */
@@ -353,6 +376,41 @@ class PluginRepositoryImpl(
             ?: PluginRepositoryConfig()
     }
 
+    override suspend fun appendPluginLog(entries: List<PluginLogEntry>) {
+        if (entries.isEmpty()) return
+        val level = pluginLogLevel.first()
+        val kept = entries.filter { it.level.rank >= level.rank }
+        if (kept.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            dataStore.edit { prefs ->
+                val current = decodeLogs(prefs[KEY_LOG])
+                val merged = (kept + current).take(MAX_LOG_ENTRIES)
+                prefs[KEY_LOG] = json.encodeToString(ListSerializer(PluginLogEntry.serializer()), merged)
+            }
+        }
+    }
+
+    override suspend fun setPluginLogLevel(level: PluginLogLevel) {
+        withContext(Dispatchers.IO) {
+            dataStore.edit { prefs -> prefs[KEY_LOG_LEVEL] = level.name }
+        }
+    }
+
+    override suspend fun clearPluginLogs() {
+        withContext(Dispatchers.IO) {
+            dataStore.edit { prefs -> prefs.remove(KEY_LOG) }
+        }
+    }
+
+    private fun decodeLogs(raw: String?): List<PluginLogEntry> =
+        runCatching {
+            if (raw.isNullOrBlank()) emptyList()
+            else json.decodeFromString(ListSerializer(PluginLogEntry.serializer()), raw)
+        }.getOrDefault(emptyList())
+
+    private fun decodeLogLevel(raw: String?): PluginLogLevel =
+        PluginLogLevel.entries.firstOrNull { it.name == raw } ?: PluginLogLevel.INFO
+
     private fun decodeRecords(raw: String?): Map<String, PluginRunRecord> {
         if (raw.isNullOrBlank()) return emptyMap()
         return runCatching { json.decodeFromString(RECORDS_SERIALIZER, raw) }
@@ -365,6 +423,9 @@ class PluginRepositoryImpl(
         const val KEY_INSTALLED_NAME = "plugin_installed_v1"
         const val KEY_CONFIG_NAME = "plugin_repository_v1"
         const val KEY_RUNTIME_NAME = "plugin_runtime_v1"
+        const val KEY_LOG = "plugin_log_v1"
+        const val KEY_LOG_LEVEL = "plugin_log_level_v1"
+        const val MAX_LOG_ENTRIES = 500
         const val MAX_CATALOG_PLUGINS = 200
         const val MAX_IMPORT_CHARS = 1_000_000
         const val MAX_MESSAGE_CHARS = 300

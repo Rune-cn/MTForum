@@ -4,13 +4,17 @@ package io.rune.mt.forum.ui.page.miuix.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.rune.mt.forum.domain.plugin.InstalledPlugin
+import io.rune.mt.forum.domain.plugin.PluginLogEntry
+import io.rune.mt.forum.domain.plugin.PluginLogLevel
 import io.rune.mt.forum.domain.plugin.PluginManifest
 import io.rune.mt.forum.domain.plugin.PluginRepository
 import io.rune.mt.forum.domain.plugin.PluginRepositoryConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -57,6 +61,22 @@ class ForumPluginViewModel(
 
     private val _state = MutableStateFlow(ForumPluginState())
     val state: StateFlow<ForumPluginState> = _state.asStateFlow()
+
+    /** Newest-first run log across every plugin (bounded by the store). */
+    val pluginLogs: StateFlow<List<PluginLogEntry>> = repository.pluginLogs
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Minimum severity that is kept; DEBUG also records every ctx.log line. */
+    val logLevel: StateFlow<PluginLogLevel> = repository.pluginLogLevel
+        .stateIn(viewModelScope, SharingStarted.Eagerly, PluginLogLevel.INFO)
+
+    fun setLogLevel(level: PluginLogLevel) {
+        viewModelScope.launch { runCatching { repository.setPluginLogLevel(level) } }
+    }
+
+    fun clearLogs() {
+        viewModelScope.launch { runCatching { repository.clearPluginLogs() } }
+    }
 
     /** Latest snapshots; the publish step is the only place that builds cards out of them. */
     private var installed: List<InstalledPlugin> = emptyList()

@@ -35,6 +35,19 @@ interface PluginRepository {
     /** Last run per plugin id, so a card survives a restart. */
     val runRecords: Flow<Map<String, PluginRunRecord>>
 
+    /** The newest-first run log across all plugins (bounded; see the store). */
+    val pluginLogs: Flow<List<PluginLogEntry>>
+
+    /** Minimum severity that is kept in [pluginLogs]; DEBUG also keeps every ctx.log line. */
+    val pluginLogLevel: Flow<PluginLogLevel>
+
+    /** Persisted run log lines; called by the repository itself and by the Lua host. */
+    suspend fun appendPluginLog(entries: List<PluginLogEntry>)
+
+    suspend fun setPluginLogLevel(level: PluginLogLevel)
+
+    suspend fun clearPluginLogs()
+
     /**
      * The remote catalogue, deduplicated by id.
      *

@@ -49,4 +49,12 @@
     <string name="thread_cache_clear_message">本機快取的帖子都會被刪除。</string>
     <string name="thread_cache_empty">尚無快取</string>
     <string name="thread_cache_banner_format">來自快取 · %1$s</string>
+    <string name="plugin_logs_title">執行日誌</string>
+    <string name="plugin_logs_plugin_all">全部外掛</string>
+    <string name="plugin_logs_empty">尚無日誌，先執行一次外掛。</string>
+    <string name="plugin_logs_clear">清空日誌</string>
+    <string name="plugin_log_level_debug">除錯</string>
+    <string name="plugin_log_level_info">資訊</string>
+    <string name="plugin_log_level_warn">警告</string>
+    <string name="plugin_log_level_error">錯誤</string>
 </resources>

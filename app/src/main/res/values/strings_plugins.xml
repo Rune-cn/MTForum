@@ -56,4 +56,12 @@
     <string name="thread_cache_clear_message">Every cached thread on this device will be removed.</string>
     <string name="thread_cache_empty">Nothing cached yet</string>
     <string name="thread_cache_banner_format">From cache · %1$s</string>
+    <string name="plugin_logs_title">Run log</string>
+    <string name="plugin_logs_plugin_all">All plugins</string>
+    <string name="plugin_logs_empty">No log yet — run a plugin first.</string>
+    <string name="plugin_logs_clear">Clear log</string>
+    <string name="plugin_log_level_debug">Debug</string>
+    <string name="plugin_log_level_info">Info</string>
+    <string name="plugin_log_level_warn">Warning</string>
+    <string name="plugin_log_level_error">Error</string>
 </resources>

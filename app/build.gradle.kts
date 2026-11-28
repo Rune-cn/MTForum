@@ -84,6 +84,10 @@ android {
             }
             vcsInfo.include = false
             optimization.enable = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
         create("nonMinifiedRelease") {
             signingConfig = if (hasCustomSigning) {
