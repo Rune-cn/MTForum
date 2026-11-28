@@ -130,7 +130,18 @@ val forumModule = module {
     // The host data API a script reaches through `ctx.api` — plain adapters over the three
     // existing local repositories, never a second store.
     single<PluginUiApi> {
-        PluginUiApiImpl(history = get(), filter = get(), cache = get())
+        PluginUiApiImpl(
+            history = get(),
+            filter = get(),
+            cache = get(),
+            // The new namespaces adapt what the app already owns: the forum repository (cookie +
+            // acw + parser, rules 1/3), the board preferences document (板块管理) and the MCP
+            // controller/settings pair (rule 38 — a plugin writes the preference, never a socket).
+            forum = get(),
+            boardPreferences = get(),
+            appSettings = get(),
+            mcp = get(),
+        )
     }
     single {
         PluginRunner(

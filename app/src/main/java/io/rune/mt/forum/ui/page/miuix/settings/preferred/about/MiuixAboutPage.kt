@@ -3,7 +3,6 @@
 
 package io.rune.mt.forum.ui.page.miuix.settings.preferred.about
 import io.rune.mt.forum.ui.page.miuix.settings.preferred.MiuixUpdateSheet
-import io.rune.mt.forum.ui.page.miuix.settings.PluginRunLogSection
 import io.rune.mt.forum.ui.page.miuix.widgets.MiuixBlockingLoadingDialog
 
 import androidx.activity.compose.BackHandler
@@ -380,6 +379,8 @@ private fun AboutContentBody(
 ) {
     val layoutDirection = LocalLayoutDirection.current
     val isDark = AppTheme.isDark
+    // The 运行日志 row opens Route.PluginLogs; the page itself is pushed/handled by AppNavContainer.
+    val navigator = LocalNavigator.current
 
     // Shell mode: dev texture-set sheet removed.
     var blurEnable by remember(useBlur) { mutableStateOf(useBlur) }
@@ -759,8 +760,29 @@ private fun AboutContentBody(
                     Spacer(modifier = Modifier.height(12.dp))
                 }
             }
+            // 运行日志 is its own page now (Route.PluginLogs): the log used to be embedded right
+            // here, where it crowded 关于's logo / update / sponsor cards. This is one row that
+            // opens it — the plugin centre's top bar has the same entry.
             item(key = "plugin_logs") {
-                PluginRunLogSection()
+                Column(
+                    modifier = Modifier
+                        .fillParentMaxHeight()
+                        .padding(bottom = listContentPadding.calculateBottomPadding()),
+                ) {
+                    SmallTitle(stringResource(R.string.plugin_logs_title))
+                    Card(
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp),
+                        colors = CardDefaults.defaultColors(MiuixTheme.colorScheme.surfaceContainer),
+                    ) {
+                        MiuixNavigationItemWidget(
+                            title = stringResource(R.string.plugin_logs_title),
+                            description = stringResource(R.string.plugin_logs_entry_desc),
+                            onClick = { navigator.push(Route.PluginLogs) },
+                        )
+                    }
+                }
             }
         }
 

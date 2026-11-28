@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.rune.mt.forum.domain.plugin.InstalledPlugin
+import io.rune.mt.forum.domain.plugin.PluginAccess
+import io.rune.mt.forum.domain.plugin.PluginPermissions
 import io.rune.mt.forum.domain.plugin.PluginImportResult
 import io.rune.mt.forum.domain.plugin.PluginManifest
 import io.rune.mt.forum.domain.plugin.PluginPackage
@@ -81,9 +83,6 @@ class PluginRepositoryImpl(
     override val pluginLogs: Flow<List<PluginLogEntry>> =
         dataStore.data.map { prefs -> decodeLogs(prefs[KEY_LOG]) }
 
-    override val pluginLogLevel: Flow<PluginLogLevel> =
-        dataStore.data.map { prefs -> decodeLogLevel(prefs[KEY_LOG_LEVEL]) }
-
     override val runRecords: Flow<Map<String, PluginRunRecord>> =
         dataStore.data.map { prefs -> decodeRecords(prefs[KEY_RUNTIME]) }
 
@@ -97,16 +96,41 @@ class PluginRepositoryImpl(
     override suspend fun installed(): List<InstalledPlugin> =
         installedPlugins.first().filter { it.manifest.hasUsableId }
 
-    override suspend fun install(manifest: PluginManifest) = withContext(Dispatchers.IO) {
+    override suspend fun install(
+        manifest: PluginManifest,
+        grantedPermissions: List<String>,
+    ) = withContext(Dispatchers.IO) {
         val clean = validateForInstall(manifest)
+        // Consent is the screen's job; the repository only records what it was told. The grant is
+        // restricted to what the manifest actually declares, so a caller cannot hand a plugin a
+        // capability its manifest never asked for.
+        val granted = PluginPermissions.normalize(grantedPermissions)
+            .filter { it in clean.declaredPermissions }
         mutateInstalled { current ->
             val entry = InstalledPlugin(
                 manifest = clean,
                 // Reinstalling keeps the user's switch where it was; a fresh install follows the
                 // manifest's own default.
                 enabled = current[clean.id]?.enabled ?: clean.enabledByDefault,
+                // A fresh install records exactly what the user agreed to; reinstalling keeps any
+                // permission the user revoked earlier (it is re-asked in the dialog, which sends
+                // the full declaration again only when the user agrees).
+                grantedPermissions = granted,
             )
             current.filterKeys { it != clean.id } + (clean.id to entry)
+        }
+        Unit
+    }
+
+    override suspend fun setGrantedPermissions(
+        id: String,
+        grantedPermissions: List<String>,
+    ) = withContext(Dispatchers.IO) {
+        mutateInstalled { current ->
+            val plugin = current[id] ?: return@mutateInstalled current
+            val declared = plugin.manifest.declaredPermissions
+            val granted = PluginPermissions.normalize(grantedPermissions).filter { it in declared }
+            current + (id to plugin.copy(grantedPermissions = granted))
         }
         Unit
     }
@@ -136,11 +160,12 @@ class PluginRepositoryImpl(
         val plugin = installedPlugins.first().firstOrNull { it.manifest.id == id }
             ?: return@withContext PluginRunResult(ok = false, message = "插件未安装")
         val manifest = plugin.manifest
+        val access = PluginAccess.of(plugin)
         val result = if (!manifest.hasScript) {
             PluginRunResult(ok = false, message = "这个插件没有脚本")
         } else {
             try {
-                runner.run(manifest)
+                runner.run(manifest, access)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
@@ -197,7 +222,7 @@ class PluginRepositoryImpl(
         if (scripts.isEmpty()) return@withContext
         scripts.forEach { plugin ->
             try {
-                val result = runner.runOnAppStart(plugin.manifest)
+                val result = runner.runOnAppStart(plugin.manifest, PluginAccess.of(plugin))
                 runCatching { recordRun(plugin.manifest.id, plugin.manifest.name, result) }
                 Timber.tag(TAG).i(
                     "onAppStart %s ok=%s %s",
@@ -378,21 +403,14 @@ class PluginRepositoryImpl(
 
     override suspend fun appendPluginLog(entries: List<PluginLogEntry>) {
         if (entries.isEmpty()) return
-        val level = pluginLogLevel.first()
-        val kept = entries.filter { it.level.rank >= level.rank }
-        if (kept.isEmpty()) return
         withContext(Dispatchers.IO) {
             dataStore.edit { prefs ->
                 val current = decodeLogs(prefs[KEY_LOG])
-                val merged = (kept + current).take(MAX_LOG_ENTRIES)
+                // Newest first, capped: the store is a console tail, not an archive. Every level is
+                // kept (the 运行日志 page filters on screen), so 调试 really shows script lines.
+                val merged = (entries + current).take(MAX_LOG_ENTRIES)
                 prefs[KEY_LOG] = json.encodeToString(ListSerializer(PluginLogEntry.serializer()), merged)
             }
-        }
-    }
-
-    override suspend fun setPluginLogLevel(level: PluginLogLevel) {
-        withContext(Dispatchers.IO) {
-            dataStore.edit { prefs -> prefs[KEY_LOG_LEVEL] = level.name }
         }
     }
 
@@ -408,9 +426,6 @@ class PluginRepositoryImpl(
             else json.decodeFromString(ListSerializer(PluginLogEntry.serializer()), raw)
         }.getOrDefault(emptyList())
 
-    private fun decodeLogLevel(raw: String?): PluginLogLevel =
-        PluginLogLevel.entries.firstOrNull { it.name == raw } ?: PluginLogLevel.INFO
-
     private fun decodeRecords(raw: String?): Map<String, PluginRunRecord> {
         if (raw.isNullOrBlank()) return emptyMap()
         return runCatching { json.decodeFromString(RECORDS_SERIALIZER, raw) }
@@ -424,7 +439,6 @@ class PluginRepositoryImpl(
         const val KEY_CONFIG_NAME = "plugin_repository_v1"
         const val KEY_RUNTIME_NAME = "plugin_runtime_v1"
         const val KEY_LOG_NAME = "plugin_log_v1"
-        const val KEY_LOG_LEVEL_NAME = "plugin_log_level_v1"
         const val MAX_LOG_ENTRIES = 500
         const val MAX_CATALOG_PLUGINS = 200
         const val MAX_IMPORT_CHARS = 1_000_000
@@ -434,7 +448,6 @@ class PluginRepositoryImpl(
 
         val KEY_INSTALLED = stringPreferencesKey(KEY_INSTALLED_NAME)
         val KEY_LOG = stringPreferencesKey(KEY_LOG_NAME)
-        val KEY_LOG_LEVEL = stringPreferencesKey(KEY_LOG_LEVEL_NAME)
         val KEY_CONFIG = stringPreferencesKey(KEY_CONFIG_NAME)
         val KEY_RUNTIME = stringPreferencesKey(KEY_RUNTIME_NAME)
         val INSTALLED_SERIALIZER = MapSerializer(String.serializer(), InstalledPlugin.serializer())

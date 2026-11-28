@@ -58,4 +58,38 @@
     <string name="plugin_log_level_warn">警告</string>
     <string name="plugin_log_level_error">错误</string>
     <string name="plugin_action_only_hint">这个插件没有界面，可以直接运行。</string>
+
+    <!-- 运行日志页（Route.PluginLogs）：关于页只留一行入口，日志本身独立成页。 -->
+    <string name="plugin_logs_level_all">全部</string>
+    <string name="plugin_logs_no_match">没有匹配的日志</string>
+    <string name="plugin_logs_search_hint">按关键字过滤</string>
+    <string name="plugin_logs_follow_latest">跟随最新</string>
+    <string name="plugin_logs_copy_all">复制全部</string>
+    <string name="plugin_logs_copied">已复制运行日志</string>
+    <string name="plugin_logs_clear_title">清空运行日志？</string>
+    <string name="plugin_logs_clear_message">所有插件记录过的日志行都会被删除。</string>
+    <string name="plugin_logs_entry_desc">插件运行、脚本输出与错误</string>
+
+    <!-- 插件权限：安装时确认、卡片标签、详情里撤销都复用同一组名字。 -->
+    <string name="plugin_permission_network">网络访问</string>
+    <string name="plugin_permission_network_desc">通过 App 自己的会话与反爬通道发起请求；只涉及你本来就能访问的内容。</string>
+    <string name="plugin_permission_session">登录状态</string>
+    <string name="plugin_permission_session_desc">读取你的登录状态，并以你的身份浏览论坛：帖子、搜索与版块。</string>
+    <string name="plugin_permission_storage">本机数据</string>
+    <string name="plugin_permission_storage_desc">读写本机数据：插件自己的键值、浏览历史、评论屏蔽规则与帖子缓存。</string>
+    <string name="plugin_permission_image_host">图床</string>
+    <string name="plugin_permission_image_host_desc">把图片上传到 MT 图床（img.binmt.cc），返回可插入正文的链接。</string>
+    <string name="plugin_permission_ui">界面操作</string>
+    <string name="plugin_permission_ui_desc">打开 App 内的帖子页、弹出确认框，以及控制宿主功能（例如 MCP 服务）。</string>
+    <string name="plugin_permission_notify">通知</string>
+    <string name="plugin_permission_notify_desc">由插件弹出一条通知（标题 + 正文）。</string>
+    <string name="plugin_permissions_title">权限</string>
+    <string name="plugin_permissions_none">此插件不需要额外权限。</string>
+    <string name="plugin_permissions_count_format">%1$d 项权限</string>
+    <string name="plugin_permission_revoke">撤销授权</string>
+    <string name="plugin_permission_grant">授权</string>
+    <string name="plugin_detail_action">详情</string>
+    <string name="plugin_install_permissions_title">“%1$s”需要以下权限</string>
+    <string name="plugin_install_permissions_message">安装后立即生效；之后可以随时在插件详情里撤销。</string>
+    <string name="plugin_install_consent_action">同意并安装</string>
 </resources>

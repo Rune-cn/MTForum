@@ -39,9 +39,23 @@ data class PluginManifest(
     val script: String? = null,
     /** Whether a freshly installed copy starts enabled. Script plugins ship off unless asked. */
     val enabledByDefault: Boolean = false,
+    /**
+     * Host capabilities this plugin needs, from [PluginPermissions.all].
+     *
+     * Declared here (the manifest is data only) and **granted at install time** by the user: the
+     * install dialog lists them, the install state stores what was granted, and the Lua host
+     * refuses a gated call whose permission was never granted or was revoked later (rule 41).
+     *
+     * Unknown ids are dropped by [declaredPermissions] so a plugin written for a newer host still
+     * installs.
+     */
+    val permissions: List<String> = emptyList(),
 ) {
     /** True when there is Lua source to execute. */
     val hasScript: Boolean get() = !script.isNullOrBlank()
+
+    /** [permissions] in canonical form: known ids only, trimmed, de-duplicated, declared order. */
+    val declaredPermissions: List<String> get() = PluginPermissions.normalize(permissions)
 
     /**
      * True when [id] is usable as a storage key: trimmed, bounded and free of path separators
@@ -86,6 +100,15 @@ data class PluginPackage(
 data class InstalledPlugin(
     val manifest: PluginManifest,
     val enabled: Boolean = true,
+    /**
+     * What the user consented to at install time; every declared permission by default.
+     *
+     * `null` means "installed before the permission model existed": [PluginAccess.of] treats that
+     * as unrestricted, so an upgrade never silently breaks an already-installed script. Revoking
+     * a permission in 插件详情 removes it here (and only here); the manifest's declaration stays,
+     * which is what lets the detail page offer 授权 again.
+     */
+    val grantedPermissions: List<String>? = null,
 )
 
 /**

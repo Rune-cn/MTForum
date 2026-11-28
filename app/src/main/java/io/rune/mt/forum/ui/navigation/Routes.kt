@@ -161,6 +161,17 @@ sealed interface Route : NavKey {
     data object Plugins : Route
 
     /**
+     * 运行日志: the plugin run log, as its own page.
+     *
+     * Moved out of the 关于 page (where it was an inline section competing with the logo, the update
+     * card and the sponsor card). Two entries reach it: the plugin centre's top bar icon and the
+     * 关于 page's 运行日志 row. It is a singleton page — the log is global, not per plugin — so it
+     * carries no arguments and no [RepeatableRoute].
+     */
+    @Serializable
+    data object PluginLogs : Route
+
+    /**
      * One script plugin's declarative screen (`screen(ctx)` → [io.rune.mt.forum.domain.plugui.ScreenSpec]).
      *
      * Repeatable: opening the same plugin twice gets a fresh [instanceId] so NavDisplay's content

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import io.rune.mt.forum.data.plugin.PluginNavigation
 import io.rune.mt.forum.data.plugin.PluginRunner
 import io.rune.mt.forum.data.plugin.PluginUiBridge
+import io.rune.mt.forum.domain.plugin.PluginAccess
 import io.rune.mt.forum.domain.plugin.PluginManifest
 import io.rune.mt.forum.domain.plugin.PluginRepository
 import io.rune.mt.forum.domain.plugin.PluginRunResult
@@ -73,6 +74,8 @@ class PluginScreenViewModel(
 
     private var pluginId: String = ""
     private var manifest: PluginManifest? = null
+    /** What the user granted this plugin; the Lua host refuses gated calls outside it. */
+    private var access: PluginAccess = PluginAccess.Unrestricted
     private var loaded = false
 
     /** First load for [pluginId]; repeated composition calls are ignored. */
@@ -96,10 +99,12 @@ class PluginScreenViewModel(
             val plugin = installed
             if (plugin == null) {
                 manifest = null
+                access = PluginAccess.Unrestricted
                 _state.value = PluginScreenState(body = PluginScreenBody.Failed("插件未安装"))
                 return@launch
             }
             manifest = plugin.manifest
+            access = PluginAccess.of(plugin)
             render()
         }
     }
@@ -171,7 +176,7 @@ class PluginScreenViewModel(
         viewModelScope.launch {
             _state.update { it.copy(busy = true) }
             val result = try {
-                runner.runAction(current, actionId, data)
+                runner.runAction(current, access, actionId, data)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
@@ -181,7 +186,7 @@ class PluginScreenViewModel(
             // Always re-ask the plugin for the screen: even a failed action may have half-applied
             // (e.g. a write succeeded and the reply timed out), and the spec is the source of truth.
             val rendered = try {
-                runner.renderScreen(current)
+                runner.renderScreen(current, access)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
@@ -214,7 +219,7 @@ class PluginScreenViewModel(
     private suspend fun render() {
         val current = manifest ?: return
         val rendered = try {
-            runner.renderScreen(current)
+            runner.renderScreen(current, access)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Exception) {

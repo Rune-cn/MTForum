@@ -58,4 +58,38 @@
     <string name="plugin_log_level_warn">警告</string>
     <string name="plugin_log_level_error">錯誤</string>
     <string name="plugin_action_only_hint">此外掛沒有介面，可以直接執行。</string>
+
+    <!-- 執行日誌頁（Route.PluginLogs）：關於頁只留一行入口，日誌本身獨立成頁。 -->
+    <string name="plugin_logs_level_all">全部</string>
+    <string name="plugin_logs_no_match">沒有符合的日誌</string>
+    <string name="plugin_logs_search_hint">依關鍵字篩選</string>
+    <string name="plugin_logs_follow_latest">跟隨最新</string>
+    <string name="plugin_logs_copy_all">複製全部</string>
+    <string name="plugin_logs_copied">已複製執行日誌</string>
+    <string name="plugin_logs_clear_title">清空執行日誌？</string>
+    <string name="plugin_logs_clear_message">所有外掛記錄過的日誌行都會被刪除。</string>
+    <string name="plugin_logs_entry_desc">外掛執行、腳本輸出與錯誤</string>
+
+    <!-- 外掛權限：安裝時確認、卡片標籤、詳情裡撤銷都共用同一組名稱。 -->
+    <string name="plugin_permission_network">網路存取</string>
+    <string name="plugin_permission_network_desc">透過 App 自己的工作階段與反爬通道發送請求；只涉及你本來就能存取的內容。</string>
+    <string name="plugin_permission_session">登入狀態</string>
+    <string name="plugin_permission_session_desc">讀取你的登入狀態，並以你的身分瀏覽論壇：文章、搜尋與版面。</string>
+    <string name="plugin_permission_storage">本機資料</string>
+    <string name="plugin_permission_storage_desc">讀寫本機資料：外掛自己的鍵值、瀏覽紀錄、留言封鎖規則與文章快取。</string>
+    <string name="plugin_permission_image_host">圖床</string>
+    <string name="plugin_permission_image_host_desc">把圖片上傳到 MT 圖床（img.binmt.cc），回傳可插入正文的連結。</string>
+    <string name="plugin_permission_ui">介面操作</string>
+    <string name="plugin_permission_ui_desc">開啟 App 內的文章頁、彈出確認框，以及控制宿主功能（例如 MCP 服務）。</string>
+    <string name="plugin_permission_notify">通知</string>
+    <string name="plugin_permission_notify_desc">由外掛發出一則通知（標題 + 內容）。</string>
+    <string name="plugin_permissions_title">權限</string>
+    <string name="plugin_permissions_none">此外掛不需要額外權限。</string>
+    <string name="plugin_permissions_count_format">%1$d 項權限</string>
+    <string name="plugin_permission_revoke">撤銷授權</string>
+    <string name="plugin_permission_grant">授權</string>
+    <string name="plugin_detail_action">詳情</string>
+    <string name="plugin_install_permissions_title">「%1$s」需要以下權限</string>
+    <string name="plugin_install_permissions_message">安裝後立即生效；之後可以隨時在外掛詳情裡撤銷。</string>
+    <string name="plugin_install_consent_action">同意並安裝</string>
 </resources>

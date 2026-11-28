@@ -4,8 +4,8 @@ package io.rune.mt.forum.ui.page.miuix.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.rune.mt.forum.domain.plugin.InstalledPlugin
+import io.rune.mt.forum.domain.plugin.PluginAccess
 import io.rune.mt.forum.domain.plugin.PluginLogEntry
-import io.rune.mt.forum.domain.plugin.PluginLogLevel
 import io.rune.mt.forum.domain.plugin.PluginManifest
 import io.rune.mt.forum.domain.plugin.PluginRepository
 import io.rune.mt.forum.domain.plugin.PluginRepositoryConfig
@@ -19,11 +19,25 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
-/** One card on the 插件 page: an installed script plugin plus its enable switch. */
+/**
+ * One card on the 插件 page: an installed script plugin plus its enable switch and grants.
+ *
+ * [grantedPermissions] mirrors the install state: `null` means a plugin installed before the
+ * permission model existed (see [PluginAccess]), otherwise it is exactly what the user agreed to.
+ */
 data class ForumPluginCard(
     val manifest: PluginManifest,
     val enabled: Boolean,
-)
+    val grantedPermissions: List<String>?,
+) {
+    /** Whether [permission] is currently granted (legacy installs grant everything). */
+    fun isGranted(permission: String): Boolean =
+        PluginAccess.of(InstalledPlugin(manifest = manifest, grantedPermissions = grantedPermissions))
+            .allows(permission)
+
+    /** Declared permissions that are actually granted, in manifest order. */
+    val grantedList: List<String> get() = manifest.declaredPermissions.filter { isGranted(it) }
+}
 
 /**
  * State of the 插件 page.
@@ -62,21 +76,14 @@ class ForumPluginViewModel(
     private val _state = MutableStateFlow(ForumPluginState())
     val state: StateFlow<ForumPluginState> = _state.asStateFlow()
 
-    /** Newest-first run log across every plugin (bounded by the store). */
+    /**
+     * Newest-first run log across every plugin (bounded by the store).
+     *
+     * The card page no longer renders it — 运行日志 is its own page (Route.PluginLogs) — but the
+     * flow stays here so the plugin centre can tell whether anything ran at all if it ever needs to.
+     */
     val pluginLogs: StateFlow<List<PluginLogEntry>> = repository.pluginLogs
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
-    /** Minimum severity that is kept; DEBUG also records every ctx.log line. */
-    val logLevel: StateFlow<PluginLogLevel> = repository.pluginLogLevel
-        .stateIn(viewModelScope, SharingStarted.Eagerly, PluginLogLevel.INFO)
-
-    fun setLogLevel(level: PluginLogLevel) {
-        viewModelScope.launch { runCatching { repository.setPluginLogLevel(level) } }
-    }
-
-    fun clearLogs() {
-        viewModelScope.launch { runCatching { repository.clearPluginLogs() } }
-    }
 
     /** Latest snapshots; the publish step is the only place that builds cards out of them. */
     private var installed: List<InstalledPlugin> = emptyList()
@@ -133,10 +140,16 @@ class ForumPluginViewModel(
         }
     }
 
-    fun install(manifest: PluginManifest) {
+    /**
+     * Installs [manifest] with the permissions the user agreed to in the consent dialog.
+     *
+     * An empty list is legitimate (a plugin that declares nothing, or a user who agreed to none),
+     * so this does not "default to everything" — the page passes exactly what it showed.
+     */
+    fun install(manifest: PluginManifest, grantedPermissions: List<String>) {
         viewModelScope.launch {
             try {
-                repository.install(manifest)
+                repository.install(manifest, grantedPermissions)
                 _state.update { it.copy(message = "已安装「" + manifest.name + "」") }
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -158,6 +171,27 @@ class ForumPluginViewModel(
             } catch (error: Exception) {
                 Timber.tag(TAG).w(error, "plugin %s uninstall failed", manifest.id)
                 _state.update { it.copy(message = "卸载失败：" + (error.message ?: "未知错误")) }
+            }
+            publish()
+        }
+    }
+
+    /** Revokes or re-grants one permission (插件详情); the plugin itself stays installed. */
+    fun setPermission(card: ForumPluginCard, permission: String, granted: Boolean) {
+        val declared = card.manifest.declaredPermissions
+        val next = if (granted) {
+            (card.grantedList + permission).distinct().filter { it in declared }
+        } else {
+            card.grantedList.filterNot { it == permission }
+        }
+        viewModelScope.launch {
+            try {
+                repository.setGrantedPermissions(card.manifest.id, next)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                Timber.tag(TAG).w(error, "plugin %s permission change failed", card.manifest.id)
+                _state.update { it.copy(message = "保存权限失败") }
             }
             publish()
         }
@@ -228,7 +262,11 @@ class ForumPluginViewModel(
     /** Rebuilds the card rows out of the installed snapshot and the catalogue. */
     private fun publish() {
         val cards = installed.map { plugin ->
-            ForumPluginCard(manifest = plugin.manifest, enabled = plugin.enabled)
+            ForumPluginCard(
+                manifest = plugin.manifest,
+                enabled = plugin.enabled,
+                grantedPermissions = plugin.grantedPermissions,
+            )
         }
         val known = installed.map { it.manifest.id }.toHashSet()
         val available = catalog.filterNot { it.id in known }

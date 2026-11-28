@@ -4,37 +4,68 @@ package io.rune.mt.forum.data.plugin
 import io.rune.mt.forum.domain.forum.model.CommentFilterRuleError
 import io.rune.mt.forum.domain.forum.model.CommentFilterRuleType
 import io.rune.mt.forum.domain.forum.model.InvalidCommentFilterRuleException
+import io.rune.mt.forum.domain.forum.model.arrangeForums
 import io.rune.mt.forum.domain.forum.repository.CommentFilterRepository
+import io.rune.mt.forum.domain.forum.repository.ForumBoardPreferencesRepository
+import io.rune.mt.forum.domain.forum.repository.ForumLoginRequiredException
+import io.rune.mt.forum.domain.forum.repository.ForumRepository
 import io.rune.mt.forum.domain.forum.repository.ForumThreadHistoryRepository
+import io.rune.mt.forum.domain.mcp.McpEndpoint
+import io.rune.mt.forum.domain.mcp.McpServerController
+import io.rune.mt.forum.domain.mcp.McpToolCatalog
+import io.rune.mt.forum.domain.plugui.PluginBoard
+import io.rune.mt.forum.domain.plugui.PluginBoardList
 import io.rune.mt.forum.domain.plugui.PluginCacheStats
 import io.rune.mt.forum.domain.plugui.PluginFilterAddResult
 import io.rune.mt.forum.domain.plugui.PluginFilterItem
 import io.rune.mt.forum.domain.plugui.PluginFilterSettings
 import io.rune.mt.forum.domain.plugui.PluginHistoryItem
+import io.rune.mt.forum.domain.plugui.PluginMcpStatus
+import io.rune.mt.forum.domain.plugui.PluginMcpTool
+import io.rune.mt.forum.domain.plugui.PluginThreadDetail
+import io.rune.mt.forum.domain.plugui.PluginThreadList
+import io.rune.mt.forum.domain.plugui.PluginThreadPost
+import io.rune.mt.forum.domain.plugui.PluginThreadRow
 import io.rune.mt.forum.domain.plugui.PluginUiApi
+import io.rune.mt.forum.domain.plugui.PluginUser
+import io.rune.mt.forum.domain.settings.repository.AppSettingsRepository
+import io.rune.mt.forum.domain.settings.repository.BooleanSetting
+import io.rune.mt.forum.domain.settings.repository.IntSetting
+import io.rune.mt.forum.ui.page.forum.ForumBodyParser
 import io.rune.mt.forum.ui.page.forum.ForumThreadCacheRepository
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 /**
- * [PluginUiApi] over the three existing repositories.
+ * [PluginUiApi] over the app's existing repositories.
  *
  * This class is the whole "host data API" of a plugin: it adds **no** storage and **no** network
  * path, it only adapts what the app already owns into the plain shapes a Lua script can read.
- * All three stores are device-local, so nothing here has a login gate.
+ * The local stores have no login gate; the forum reads go through [ForumRepository], i.e. the same
+ * cookie-aware client and HTML parser every screen uses (rules 1 / 3), so a plugin can never
+ * invent a second request path.
  *
- * Blocking DataStore / file reads go through [Dispatchers.IO] (rule 2), and the Lua host calls
- * these methods from a `runBlocking(Dispatchers.IO)` bridge.
+ * Blocking DataStore / file / socket-adjacent work goes through [Dispatchers.IO] (rule 2), and the
+ * Lua host calls these methods from a `runBlocking(Dispatchers.IO)` bridge.
+ *
+ * Permission gating is **not** here: [PluginRunner] wraps each namespace, so a denied call never
+ * reaches this class. That keeps the API honest (each method does one thing) and makes the deny
+ * message uniform.
  */
 class PluginUiApiImpl(
     private val history: ForumThreadHistoryRepository,
     private val filter: CommentFilterRepository,
     private val cache: ForumThreadCacheRepository,
+    private val forum: ForumRepository,
+    private val boardPreferences: ForumBoardPreferencesRepository,
+    private val appSettings: AppSettingsRepository,
+    private val mcp: McpServerController,
     /** Formatter for `visitedAtText`; injected so a test does not depend on the locale. */
     private val timeFormat: SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()),
 ) : PluginUiApi {
@@ -121,6 +152,206 @@ class PluginUiApiImpl(
     override suspend fun cacheSetEnabled(enabled: Boolean) = withContext(Dispatchers.IO) {
         cache.setEnabled(enabled)
     }
+
+    // ---- 帖子 / 搜索 ---------------------------------------------------------
+
+    override suspend fun threadGet(tid: Int): PluginThreadDetail = withContext(Dispatchers.IO) {
+        if (tid <= 0) return@withContext PluginThreadDetail(ok = false, message = "tid 必须是正整数")
+        try {
+            val detail = forum.getThreadDetail(tid, 1)
+            var truncated = false
+            val posts = ArrayList<PluginThreadPost>(minOf(detail.posts.size, PluginUiApi.MAX_THREAD_POSTS))
+            detail.posts.forEachIndexed { index, post ->
+                if (index >= PluginUiApi.MAX_THREAD_POSTS) {
+                    truncated = true
+                    return@forEachIndexed
+                }
+                val plain = ForumBodyParser.plainText(post.contentHtml).trim()
+                if (plain.length > PluginUiApi.MAX_POST_CHARS) truncated = true
+                posts += PluginThreadPost(
+                    floor = post.floor ?: if (post.isOp) 0 else index + 1,
+                    author = post.authorName,
+                    time = post.timeText.orEmpty(),
+                    text = plain.take(PluginUiApi.MAX_POST_CHARS),
+                )
+            }
+            PluginThreadDetail(
+                ok = true,
+                title = detail.title,
+                forum = detail.forumName,
+                posts = posts,
+                truncated = truncated,
+            )
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (login: ForumLoginRequiredException) {
+            PluginThreadDetail(ok = false, message = "这个帖子需要登录后才能读取")
+        } catch (error: Exception) {
+            Timber.tag(TAG).w(error, "plugin thread %d failed", tid)
+            PluginThreadDetail(ok = false, message = error.message ?: "读取帖子失败")
+        }
+    }
+
+    override suspend fun threadList(fid: Int, page: Int): PluginThreadList = withContext(Dispatchers.IO) {
+        if (fid <= 0) return@withContext PluginThreadList(ok = false, message = "fid 必须是正整数")
+        try {
+            val result = forum.getThreads(fid = fid, page = page.coerceAtLeast(1))
+            PluginThreadList(
+                ok = true,
+                rows = result.threads.toPluginRows(),
+                page = result.page,
+                totalPages = result.totalPages,
+            )
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (login: ForumLoginRequiredException) {
+            PluginThreadList(ok = false, message = "这个版块需要登录后才能读取")
+        } catch (error: Exception) {
+            Timber.tag(TAG).w(error, "plugin board %d listing failed", fid)
+            PluginThreadList(ok = false, message = error.message ?: "读取版块失败")
+        }
+    }
+
+    override suspend fun threadSearch(keyword: String, page: Int): PluginThreadList =
+        withContext(Dispatchers.IO) {
+            val query = keyword.trim()
+            if (query.isEmpty()) return@withContext PluginThreadList(ok = false, message = "关键词不能为空")
+            try {
+                val result = forum.searchThreads(query, page.coerceAtLeast(1))
+                PluginThreadList(
+                    ok = true,
+                    rows = result.threads.toPluginRows(),
+                    page = result.page,
+                    totalPages = result.totalPages,
+                )
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (login: ForumLoginRequiredException) {
+                // Search is the one screen the site gates before rendering anything (rule 18).
+                PluginThreadList(ok = false, message = "搜索需要登录后才能使用")
+            } catch (error: Exception) {
+                Timber.tag(TAG).w(error, "plugin search failed")
+                PluginThreadList(ok = false, message = error.message ?: "搜索失败")
+            }
+        }
+
+    // ---- 版块 ---------------------------------------------------------------
+
+    override suspend fun boardsList(): PluginBoardList = withContext(Dispatchers.IO) {
+        try {
+            val forums = forum.getHome().forums
+            val prefs = boardPreferences.preferences.first()
+            val hidden = prefs.hiddenFidSet
+            val arranged = arrangeForums(forums, prefs, includeHidden = true)
+            PluginBoardList(
+                ok = true,
+                boards = arranged.map { PluginBoard(fid = it.fid, name = it.name, hidden = it.fid in hidden) },
+            )
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            Timber.tag(TAG).w(error, "plugin board list failed")
+            PluginBoardList(ok = false, message = error.message ?: "读取板块失败")
+        }
+    }
+
+    override suspend fun boardsMove(fid: Int, position: Int): Boolean = withContext(Dispatchers.IO) {
+        if (fid <= 0) return@withContext false
+        try {
+            val forums = forum.getHome().forums
+            if (forums.none { it.fid == fid }) return@withContext false
+            val prefs = boardPreferences.preferences.first()
+            val order = arrangeForums(forums, prefs, includeHidden = true)
+                .map { it.fid }
+                .toMutableList()
+            if (!order.remove(fid)) return@withContext false
+            order.add(position.coerceIn(0, order.size), fid)
+            boardPreferences.update { it.copy(orderedFids = order.toList()) }
+            true
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            Timber.tag(TAG).w(error, "plugin board move failed")
+            false
+        }
+    }
+
+    override suspend fun boardsSetHidden(fid: Int, hidden: Boolean): Boolean =
+        withContext(Dispatchers.IO) {
+            if (fid <= 0) return@withContext false
+            try {
+                val forums = forum.getHome().forums
+                if (forums.none { it.fid == fid }) return@withContext false
+                boardPreferences.update { current ->
+                    val next = if (hidden) {
+                        (current.hiddenFids + fid).distinct()
+                    } else {
+                        current.hiddenFids.filterNot { it == fid }
+                    }
+                    current.copy(hiddenFids = next)
+                }
+                true
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                Timber.tag(TAG).w(error, "plugin board hide failed")
+                false
+            }
+        }
+
+    // ---- 用户 ---------------------------------------------------------------
+
+    override suspend fun userMe(): PluginUser = withContext(Dispatchers.IO) {
+        val session = forum.session.value
+        val user = session.user
+        PluginUser(
+            uid = user?.uid ?: 0,
+            name = user?.name.orEmpty(),
+            isLoggedIn = session.isLoggedIn,
+        )
+    }
+
+    // ---- MCP 服务 -----------------------------------------------------------
+
+    override suspend fun mcpStatus(): PluginMcpStatus = withContext(Dispatchers.IO) {
+        val prefs = appSettings.preferencesFlow.first()
+        val state = mcp.state.value
+        PluginMcpStatus(
+            enabled = prefs.mcpServerEnabled,
+            port = prefs.mcpServerPort,
+            running = state.running && state.port == prefs.mcpServerPort,
+            message = state.error.orEmpty(),
+        )
+    }
+
+    override suspend fun mcpSetEnabled(enabled: Boolean) = withContext(Dispatchers.IO) {
+        // Only the preference is written: McpServerController owns the socket and reconciles it
+        // from the settings flow (rule 38), so a plugin can never bind a port itself.
+        appSettings.putBoolean(BooleanSetting.McpServerEnabled, enabled)
+    }
+
+    override suspend fun mcpSetPort(port: Int): Boolean = withContext(Dispatchers.IO) {
+        if (!McpEndpoint.isValidPort(port)) return@withContext false
+        appSettings.putInt(IntSetting.McpServerPort, port)
+        true
+    }
+
+    override suspend fun mcpTools(): List<PluginMcpTool> = McpToolCatalog.tools.map { tool ->
+        PluginMcpTool(name = tool.name, description = tool.description)
+    }
+
+    // ---- helpers ------------------------------------------------------------
+
+    private fun List<io.rune.mt.forum.domain.forum.model.ForumThread>.toPluginRows(): List<PluginThreadRow> =
+        map { thread ->
+            PluginThreadRow(
+                tid = thread.tid,
+                title = thread.title,
+                author = thread.authorName,
+                replies = thread.replyCount,
+                time = thread.timeText.orEmpty(),
+            )
+        }
 
     private fun CommentFilterRuleType.toWireName(): String = when (this) {
         CommentFilterRuleType.KEYWORD -> "keyword"

@@ -11,13 +11,21 @@ import io.rune.mt.forum.domain.forum.model.ImageHostGateway
 import io.rune.mt.forum.domain.forum.model.ImageHostResult
 import io.rune.mt.forum.domain.forum.model.ForumSignInOutcome
 import io.rune.mt.forum.domain.forum.repository.ForumRepository
+import io.rune.mt.forum.domain.plugin.PluginAccess
 import io.rune.mt.forum.domain.plugin.PluginManifest
+import io.rune.mt.forum.domain.plugin.PluginPermissions
 import io.rune.mt.forum.domain.plugin.PluginRunResult
+import io.rune.mt.forum.domain.plugui.PluginBoardList
 import io.rune.mt.forum.domain.plugui.PluginCacheStats
 import io.rune.mt.forum.domain.plugui.PluginFilterItem
 import io.rune.mt.forum.domain.plugui.PluginHistoryItem
+import io.rune.mt.forum.domain.plugui.PluginMcpStatus
+import io.rune.mt.forum.domain.plugui.PluginMcpTool
 import io.rune.mt.forum.domain.plugui.PluginScreenResult
+import io.rune.mt.forum.domain.plugui.PluginThreadDetail
+import io.rune.mt.forum.domain.plugui.PluginThreadList
 import io.rune.mt.forum.domain.plugui.PluginUiApi
+import io.rune.mt.forum.domain.plugui.PluginUser
 import io.rune.mt.forum.domain.plugui.ScreenSpec
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -71,8 +79,20 @@ import timber.log.Timber
  *   ctx.api.history.list()                    -- { {tid,title,forum,visitedAt,visitedAtText}, … }
  *   ctx.api.filter.add("广告", "keyword")      -- { ok, error? }
  *   ctx.api.cache.stats()                     -- { count, bytes, enabled }
+ *   ctx.api.threads.get(tid)                  -- { ok,title,forum,posts={{floor,author,time,text}},truncated }
+ *   ctx.api.threads.list(fid, page)           -- { ok,rows={{tid,title,author,replies,time}},page,totalPages }
+ *   ctx.api.search("keyword", page)           -- same shape as threads.list
+ *   ctx.api.boards.list()                     -- { ok, boards = { {fid,name,hidden}, … } }
+ *   ctx.api.boards.move(fid, to)              -- reorder (0-based); true on success
+ *   ctx.api.boards.setHidden(fid, true)       -- hide / unhide a board
+ *   ctx.api.user.me()                         -- { uid, name, isLoggedIn }
+ *   ctx.api.mcp.status()                      -- { enabled, port, running, message }
+ *   ctx.api.mcp.setEnabled(true)              -- switch the local MCP server
+ *   ctx.api.mcp.setPort(8765)                 -- true when the port is valid
+ *   ctx.api.mcp.tools()                       -- { {name, description}, … }
  *   ctx.nav.openThread(tid, title)            -- open a thread page
  *   local yes = ctx.confirm("确定清空？")        -- blocks until the user answers
+ *   ctx.notify("标题", "正文")                    -- needs the notify permission
  * end
  * ```
  *
@@ -82,6 +102,25 @@ import timber.log.Timber
  * are set to nil before the chunk runs, so a plugin cannot touch the filesystem, spawn a process,
  * load more code or call into Java through LuaJ's own binding. `string` / `table` / `math` stay:
  * without them a script could not do anything at all, and they are pure Lua.
+ *
+ * ## Permissions
+ *
+ * A manifest declares what it needs (`permissions`), the user agrees at install time and the
+ * install state stores the grant. Every gated namespace below checks
+ * [io.rune.mt.forum.domain.plugin.PluginAccess] before doing anything; a call without its
+ * permission answers `{ ok = false, message = "缺少权限 <id>（请在插件详情里授权）" }` (a boolean
+ * API answers `false` instead, because a table would read as true in Lua). Nothing throws, and a
+ * revoked permission takes effect on the next run without touching the manifest.
+ *
+ * | `ctx` | permission |
+ * |---|---|
+ * | `ctx.log`, `ctx.toast` | — |
+ * | `ctx.storage`, `ctx.api.history/filter/cache` | `storage` |
+ * | `ctx.http` | `network` |
+ * | `ctx.forum`, `ctx.api.threads/search/boards/user` | `session` |
+ * | `ctx.imageHost` | `image_host` |
+ * | `ctx.nav`, `ctx.confirm`, `ctx.api.mcp` | `ui` |
+ * | `ctx.notify` | `notify` |
  *
  * ## Threading and failure policy
  *
@@ -114,8 +153,9 @@ class PluginRunner(
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /** Runs the legacy `onRun` hook (or the chunk itself when there is none). */
-    suspend fun run(manifest: PluginManifest): PluginRunResult = runScript(
+    suspend fun run(manifest: PluginManifest, access: PluginAccess): PluginRunResult = runScript(
         manifest = manifest,
+        access = access,
         onTimeout = { log -> PluginRunResult(ok = false, message = "脚本执行超过 10 秒，已中止", log = log) },
         onFailure = { error, log -> PluginRunResult(ok = false, message = firstLine(error), log = log) },
     ) { globals, ctx, log ->
@@ -129,8 +169,9 @@ class PluginRunner(
     }
 
     /** Runs the optional `onAppStart` hook; a plugin without one is simply skipped. */
-    suspend fun runOnAppStart(manifest: PluginManifest): PluginRunResult = runScript(
+    suspend fun runOnAppStart(manifest: PluginManifest, access: PluginAccess): PluginRunResult = runScript(
         manifest = manifest,
+        access = access,
         onTimeout = { log -> PluginRunResult(ok = false, message = "脚本执行超过 10 秒，已中止", log = log) },
         onFailure = { error, log -> PluginRunResult(ok = false, message = firstLine(error), log = log) },
     ) { globals, ctx, log ->
@@ -150,8 +191,9 @@ class PluginRunner(
      * `ok = false` and a user-facing reason — the page shows "插件运行失败" plus that reason and
      * never crashes.
      */
-    suspend fun renderScreen(manifest: PluginManifest): PluginScreenResult = runScript(
+    suspend fun renderScreen(manifest: PluginManifest, access: PluginAccess): PluginScreenResult = runScript(
         manifest = manifest,
+        access = access,
         onTimeout = { PluginScreenResult(ok = false, message = "脚本执行超过 10 秒，已中止") },
         onFailure = { error, _ -> PluginScreenResult(ok = false, message = firstLine(error)) },
     ) { globals, ctx, _ ->
@@ -171,10 +213,12 @@ class PluginRunner(
      */
     suspend fun runAction(
         manifest: PluginManifest,
+        access: PluginAccess,
         actionId: String,
         data: Map<String, Any?>,
     ): PluginRunResult = runScript(
         manifest = manifest,
+        access = access,
         onTimeout = { log -> PluginRunResult(ok = false, message = "脚本执行超过 10 秒，已中止", log = log) },
         onFailure = { error, log -> PluginRunResult(ok = false, message = firstLine(error), log = log) },
     ) { globals, ctx, log ->
@@ -196,6 +240,7 @@ class PluginRunner(
      */
     private suspend fun <T> runScript(
         manifest: PluginManifest,
+        access: PluginAccess,
         onTimeout: (List<String>) -> T,
         onFailure: (Throwable, List<String>) -> T,
         block: (Globals, LuaTable, PluginLogSink) -> T,
@@ -207,7 +252,7 @@ class PluginRunner(
             withTimeout(SCRIPT_TIMEOUT_MS) {
                 withContext(Dispatchers.IO) {
                     val globals = newGlobals()
-                    val ctx = createContext(manifest, log)
+                    val ctx = createContext(manifest, access, log)
                     // Compile + run the chunk first: top-level statements are the script's own
                     // setup, and a syntax error must surface before any hook is looked up.
                     globals.load(script, "@" + manifest.id.take(32)).call()
@@ -255,21 +300,32 @@ class PluginRunner(
         return globals
     }
 
-    /** The `ctx` table handed to the hooks. */
-    private fun createContext(manifest: PluginManifest, log: PluginLogSink): LuaTable {
+    /**
+     * The `ctx` table handed to the hooks.
+     *
+     * Every namespace that reaches beyond the sandbox is wrapped in [gated]: a call whose
+     * permission was never granted (or was revoked) answers the documented deny shape instead of
+     * running. The sandbox therefore still exposes the whole surface — a plugin can *ask* and gets
+     * a reason — while the host stays in control of what actually happens.
+     */
+    private fun createContext(
+        manifest: PluginManifest,
+        access: PluginAccess,
+        log: PluginLogSink,
+    ): LuaTable {
         val pluginId = manifest.id
         val storageTable = table(
-            "get" to fn { args ->
+            "get" to gated(access, PluginPermissions.STORAGE) { args ->
                 val value = storage.get(pluginId, args.arg(1).tojstring())
                 if (value == null) LuaValue.NIL else LuaValue.valueOf(value)
             },
-            "set" to fn { args ->
+            "set" to gated(access, PluginPermissions.STORAGE) { args ->
                 storage.set(pluginId, args.arg(1).tojstring(), args.arg(2).tojstring())
                 LuaValue.TRUE
             },
         )
         val forumTable = table(
-            "signIn" to fn {
+            "signIn" to gated(access, PluginPermissions.SESSION) {
                 try {
                     val state = await { forum.getSignInState() }
                     val formhash = state.formhash
@@ -289,120 +345,183 @@ class PluginRunner(
                     result(ok = false, message = firstLine(error))
                 }
             },
-            "isLoggedIn" to fn { LuaValue.valueOf(forum.session.value.isLoggedIn) },
+            "isLoggedIn" to gated(access, PluginPermissions.SESSION, deny = { LuaValue.FALSE }) {
+                LuaValue.valueOf(forum.session.value.isLoggedIn)
+            },
         )
         val imageHostTable = table(
-            "uploadBase64" to fn { args ->
+            "uploadBase64" to gated(access, PluginPermissions.IMAGE_HOST) { args ->
                 uploadBase64(args.arg(1).tojstring(), args.arg(2).optjstring("image.png"))
             },
         )
         val httpTable = table(
-            "get" to fn { args ->
+            "get" to gated(access, PluginPermissions.NETWORK) { args ->
                 val path = args.arg(1).tojstring().trim()
-                if (path.isEmpty()) return@fn result(ok = false, message = "path 不能为空")
-                try {
-                    val response = await { http.getHtmlResult(path) }
-                    table(
-                        "ok" to LuaValue.valueOf(response.isSuccessful),
-                        "code" to LuaValue.valueOf(response.code),
-                        "body" to LuaValue.valueOf(capBody(response.body)),
-                    )
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (error: Exception) {
-                    result(ok = false, message = firstLine(error))
+                if (path.isEmpty()) {
+                    result(ok = false, message = "path 不能为空")
+                } else {
+                    try {
+                        val response = await { http.getHtmlResult(path) }
+                        table(
+                            "ok" to LuaValue.valueOf(response.isSuccessful),
+                            "code" to LuaValue.valueOf(response.code),
+                            "body" to LuaValue.valueOf(capBody(response.body)),
+                        )
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (error: Exception) {
+                        result(ok = false, message = firstLine(error))
+                    }
                 }
             },
-            "postForm" to fn { args ->
+            "postForm" to gated(access, PluginPermissions.NETWORK) { args ->
                 val path = args.arg(1).tojstring().trim()
-                if (path.isEmpty()) return@fn result(ok = false, message = "path 不能为空")
-                try {
-                    val body = await { http.postForm(path, luaTableToMap(args.arg(2))) }
-                    table(
-                        "ok" to LuaValue.TRUE,
-                        "code" to LuaValue.valueOf(200),
-                        "body" to LuaValue.valueOf(capBody(body)),
-                    )
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (error: Exception) {
-                    result(ok = false, message = firstLine(error))
+                if (path.isEmpty()) {
+                    result(ok = false, message = "path 不能为空")
+                } else {
+                    try {
+                        val body = await { http.postForm(path, luaTableToMap(args.arg(2))) }
+                        table(
+                            "ok" to LuaValue.TRUE,
+                            "code" to LuaValue.valueOf(200),
+                            "body" to LuaValue.valueOf(capBody(body)),
+                        )
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (error: Exception) {
+                        result(ok = false, message = firstLine(error))
+                    }
                 }
             },
         )
         val apiTable = table(
             "history" to table(
-                "list" to fn { historyArray(await { uiApi.historyList() }) },
-                "remove" to fn { args ->
+                "list" to gated(access, PluginPermissions.STORAGE) { historyArray(await { uiApi.historyList() }) },
+                "remove" to gated(access, PluginPermissions.STORAGE) { args ->
                     await { uiApi.historyRemove(args.arg(1).toint()) }
                     LuaValue.TRUE
                 },
-                "clear" to fn {
+                "clear" to gated(access, PluginPermissions.STORAGE) {
                     await { uiApi.historyClear() }
                     LuaValue.TRUE
                 },
             ),
             "filter" to table(
-                "list" to fn { filterArray(await { uiApi.filterList() }) },
-                "settings" to fn {
+                "list" to gated(access, PluginPermissions.STORAGE) { filterArray(await { uiApi.filterList() }) },
+                "settings" to gated(access, PluginPermissions.STORAGE) {
                     val settings = await { uiApi.filterSettings() }
                     table(
                         "master" to LuaValue.valueOf(settings.master),
                         "filterOp" to LuaValue.valueOf(settings.filterOp),
                     )
                 },
-                "add" to fn { args ->
+                "add" to gated(access, PluginPermissions.STORAGE) { args ->
                     val added = await {
                         uiApi.filterAdd(args.arg(1).tojstring(), args.arg(2).optjstring("keyword"))
                     }
                     addResultTable(added.ok, added.error)
                 },
-                "setEnabled" to fn { args ->
+                "setEnabled" to gated(access, PluginPermissions.STORAGE) { args ->
                     await { uiApi.filterSetEnabled(args.arg(1).tojstring(), args.arg(2).toboolean()) }
                     LuaValue.TRUE
                 },
-                "remove" to fn { args ->
+                "remove" to gated(access, PluginPermissions.STORAGE) { args ->
                     await { uiApi.filterRemove(args.arg(1).tojstring()) }
                     LuaValue.TRUE
                 },
-                "setMaster" to fn { args ->
+                "setMaster" to gated(access, PluginPermissions.STORAGE) { args ->
                     await { uiApi.filterSetMaster(args.arg(1).toboolean()) }
                     LuaValue.TRUE
                 },
-                "setFilterOp" to fn { args ->
+                "setFilterOp" to gated(access, PluginPermissions.STORAGE) { args ->
                     await { uiApi.filterSetFilterOp(args.arg(1).toboolean()) }
                     LuaValue.TRUE
                 },
             ),
             "cache" to table(
-                "stats" to fn { cacheStatsTable(await { uiApi.cacheStats() }) },
-                "clear" to fn {
+                "stats" to gated(access, PluginPermissions.STORAGE) { cacheStatsTable(await { uiApi.cacheStats() }) },
+                "clear" to gated(access, PluginPermissions.STORAGE) {
                     await { uiApi.cacheClear() }
                     LuaValue.TRUE
                 },
-                "setEnabled" to fn { args ->
+                "setEnabled" to gated(access, PluginPermissions.STORAGE) { args ->
                     await { uiApi.cacheSetEnabled(args.arg(1).toboolean()) }
                     LuaValue.TRUE
                 },
             ),
+            "threads" to table(
+                "get" to gated(access, PluginPermissions.SESSION) { args ->
+                    threadDetailTable(await { uiApi.threadGet(args.arg(1).toint()) })
+                },
+                "list" to gated(access, PluginPermissions.SESSION) { args ->
+                    threadListTable(
+                        await {
+                            uiApi.threadList(args.arg(1).toint(), args.arg(2).optint(1))
+                        },
+                    )
+                },
+            ),
+            "search" to gated(access, PluginPermissions.SESSION) { args ->
+                threadListTable(
+                    await {
+                        uiApi.threadSearch(args.arg(1).tojstring(), args.arg(2).optint(1))
+                    },
+                )
+            },
+            "boards" to table(
+                "list" to gated(access, PluginPermissions.SESSION) { boardsTable(await { uiApi.boardsList() }) },
+                "move" to gated(access, PluginPermissions.SESSION, deny = { LuaValue.FALSE }) { args ->
+                    LuaValue.valueOf(await { uiApi.boardsMove(args.arg(1).toint(), args.arg(2).toint()) })
+                },
+                "setHidden" to gated(access, PluginPermissions.SESSION, deny = { LuaValue.FALSE }) { args ->
+                    LuaValue.valueOf(await { uiApi.boardsSetHidden(args.arg(1).toint(), args.arg(2).toboolean()) })
+                },
+            ),
+            "user" to table(
+                "me" to gated(access, PluginPermissions.SESSION) { userTable(await { uiApi.userMe() }) },
+            ),
+            "mcp" to table(
+                "status" to gated(access, PluginPermissions.UI) { mcpStatusTable(await { uiApi.mcpStatus() }) },
+                "setEnabled" to gated(access, PluginPermissions.UI) { args ->
+                    await { uiApi.mcpSetEnabled(args.arg(1).toboolean()) }
+                    LuaValue.TRUE
+                },
+                "setPort" to gated(access, PluginPermissions.UI, deny = { LuaValue.FALSE }) { args ->
+                    LuaValue.valueOf(await { uiApi.mcpSetPort(args.arg(1).toint()) })
+                },
+                "tools" to gated(access, PluginPermissions.UI) { mcpToolsArray(await { uiApi.mcpTools() }) },
+            ),
         )
         val navTable = table(
-            "openThread" to fn { args ->
+            "openThread" to gated(access, PluginPermissions.UI) { args ->
                 val tid = args.arg(1).toint()
                 if (tid > 0) uiBridge.openThread(tid, args.arg(2).optjstring(""))
                 LuaValue.TRUE
             },
         )
-        val confirmFn = fn { args ->
+        val confirmFn = gated(access, PluginPermissions.UI, deny = { LuaValue.FALSE }) { args ->
             val message = args.arg(1).tojstring().trim()
-            if (message.isEmpty()) return@fn LuaValue.FALSE
-            try {
-                LuaValue.valueOf(await { uiBridge.confirm(message) })
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Exception) {
-                Timber.tag(TAG).w(error, "ctx.confirm failed")
+            if (message.isEmpty()) {
                 LuaValue.FALSE
+            } else {
+                try {
+                    LuaValue.valueOf(await { uiBridge.confirm(message) })
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (error: Exception) {
+                    Timber.tag(TAG).w(error, "ctx.confirm failed")
+                    LuaValue.FALSE
+                }
+            }
+        }
+        val notifyFn = gated(access, PluginPermissions.NOTIFY, deny = { LuaValue.FALSE }) { args ->
+            val title = args.arg(1).tojstring().trim()
+            val text = args.arg(2).tojstring().trim()
+            if (title.isEmpty() && text.isEmpty()) {
+                LuaValue.FALSE
+            } else {
+                notify(title, text)
+                LuaValue.TRUE
             }
         }
         return table(
@@ -421,6 +540,7 @@ class PluginRunner(
             "api" to apiTable,
             "nav" to navTable,
             "confirm" to confirmFn,
+            "notify" to notifyFn,
         )
     }
 
@@ -464,6 +584,108 @@ class PluginRunner(
     private fun addResultTable(ok: Boolean, error: String?): LuaTable = table(
         "ok" to LuaValue.valueOf(ok),
         "error" to (error?.let { LuaValue.valueOf(it) } ?: LuaValue.NIL),
+    )
+
+    /** One `threads.get` answer; `message` is empty on success. */
+    private fun threadDetailTable(detail: PluginThreadDetail): LuaTable = table(
+        "ok" to LuaValue.valueOf(detail.ok),
+        "message" to LuaValue.valueOf(detail.message),
+        "title" to LuaValue.valueOf(detail.title),
+        "forum" to (detail.forum?.let { LuaValue.valueOf(it) } ?: LuaValue.NIL),
+        "posts" to LuaTable().apply {
+            detail.posts.forEachIndexed { index, post ->
+                set(
+                    index + 1,
+                    table(
+                        "floor" to LuaValue.valueOf(post.floor),
+                        "author" to LuaValue.valueOf(post.author),
+                        "time" to LuaValue.valueOf(post.time),
+                        "text" to LuaValue.valueOf(post.text),
+                    ),
+                )
+            }
+        },
+        "truncated" to LuaValue.valueOf(detail.truncated),
+    )
+
+    /** One `threads.list` / `search` answer. */
+    private fun threadListTable(page: PluginThreadList): LuaTable = table(
+        "ok" to LuaValue.valueOf(page.ok),
+        "message" to LuaValue.valueOf(page.message),
+        "rows" to LuaTable().apply {
+            page.rows.forEachIndexed { index, row ->
+                set(
+                    index + 1,
+                    table(
+                        "tid" to LuaValue.valueOf(row.tid),
+                        "title" to LuaValue.valueOf(row.title),
+                        "author" to LuaValue.valueOf(row.author),
+                        "replies" to LuaValue.valueOf(row.replies),
+                        "time" to LuaValue.valueOf(row.time),
+                    ),
+                )
+            }
+        },
+        "page" to LuaValue.valueOf(page.page),
+        "totalPages" to LuaValue.valueOf(page.totalPages),
+    )
+
+    /** One `boards.list` answer, in display order. */
+    private fun boardsTable(boards: PluginBoardList): LuaTable = table(
+        "ok" to LuaValue.valueOf(boards.ok),
+        "message" to LuaValue.valueOf(boards.message),
+        "boards" to LuaTable().apply {
+            boards.boards.forEachIndexed { index, board ->
+                set(
+                    index + 1,
+                    table(
+                        "fid" to LuaValue.valueOf(board.fid),
+                        "name" to LuaValue.valueOf(board.name),
+                        "hidden" to LuaValue.valueOf(board.hidden),
+                    ),
+                )
+            }
+        },
+    )
+
+    /** `user.me()`: the guest shape is `{ uid = 0, name = "", isLoggedIn = false }`. */
+    private fun userTable(user: PluginUser): LuaTable = table(
+        "uid" to LuaValue.valueOf(user.uid),
+        "name" to LuaValue.valueOf(user.name),
+        "isLoggedIn" to LuaValue.valueOf(user.isLoggedIn),
+    )
+
+    /** `mcp.status()`: the persisted switch plus the live socket. */
+    private fun mcpStatusTable(status: PluginMcpStatus): LuaTable = table(
+        "enabled" to LuaValue.valueOf(status.enabled),
+        "port" to LuaValue.valueOf(status.port),
+        "running" to LuaValue.valueOf(status.running),
+        "message" to LuaValue.valueOf(status.message),
+    )
+
+    /** `mcp.tools()`: a plain array of `{ name, description }`. */
+    private fun mcpToolsArray(tools: List<PluginMcpTool>): LuaTable = LuaTable().apply {
+        tools.forEachIndexed { index, tool ->
+            set(
+                index + 1,
+                table(
+                    "name" to LuaValue.valueOf(tool.name),
+                    "description" to LuaValue.valueOf(tool.description),
+                ),
+            )
+        }
+    }
+
+    /**
+     * The one deny shape a table-shaped API returns: `{ ok = false, message = "缺少权限 …" }`.
+     *
+     * Boolean-shaped APIs (`ctx.forum.isLoggedIn`, `ctx.confirm`, `ctx.notify`,
+     * `boards.move/setHidden`, `mcp.setPort`) answer `false` instead: a table would be truthy in
+     * Lua and silently turn "not allowed" into "yes".
+     */
+    private fun deniedTable(permission: String): LuaTable = table(
+        "ok" to LuaValue.FALSE,
+        "message" to LuaValue.valueOf(PluginPermissions.missingMessage(permission)),
     )
 
     /** Turns the Kotlin action payload into the Lua `data` table (null entries are omitted). */
@@ -597,6 +819,16 @@ class PluginRunner(
      */
     private fun <T> await(block: suspend () -> T): T = runBlocking(Dispatchers.IO) { block() }
 
+    /** `ctx.notify(title, text)`: the host notification surface, shown as a toast for now. */
+    private fun notify(title: String, text: String) {
+        val line = listOf(title, text)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+            .take(TOAST_MAX_CHARS)
+        if (line.isEmpty()) return
+        mainHandler.post { Toast.makeText(appContext, line, Toast.LENGTH_LONG).show() }
+    }
+
     private fun toast(message: String) {
         val text = message.trim().take(TOAST_MAX_CHARS)
         if (text.isEmpty()) return
@@ -627,6 +859,21 @@ class PluginRunner(
 
     private fun fn(block: (Varargs) -> Varargs): LuaValue = object : VarArgFunction() {
         override fun invoke(args: Varargs): Varargs = block(args)
+    }
+
+    /**
+     * Wraps one host function so it only runs when [permission] is granted.
+     *
+     * [deny] defaults to the documented table shape; boolean-shaped APIs pass
+     * `deny = { LuaValue.FALSE }` so a script's `if ctx.confirm(...)` cannot read "denied" as true.
+     */
+    private fun gated(
+        access: PluginAccess,
+        permission: String,
+        deny: () -> Varargs = { deniedTable(permission) },
+        block: (Varargs) -> Varargs,
+    ): LuaValue = fn { args ->
+        if (access.allows(permission)) block(args) else deny()
     }
 
     /** Turns the `postForm` argument table into form fields; functions/tables are skipped. */

@@ -38,13 +38,14 @@ interface PluginRepository {
     /** The newest-first run log across all plugins (bounded; see the store). */
     val pluginLogs: Flow<List<PluginLogEntry>>
 
-    /** Minimum severity that is kept in [pluginLogs]; DEBUG also keeps every ctx.log line. */
-    val pluginLogLevel: Flow<PluginLogLevel>
-
-    /** Persisted run log lines; called by the repository itself and by the Lua host. */
+    /**
+     * Persisted run log lines; called by the repository itself and by the Lua host.
+     *
+     * Every level is stored (the document is capped, not filtered): the 运行日志 page filters by
+     * exact severity on screen, so dropping DEBUG at write time would leave its 调试 chip empty
+     * forever. A run contributes one summary line plus each `ctx.log` line it produced.
+     */
     suspend fun appendPluginLog(entries: List<PluginLogEntry>)
-
-    suspend fun setPluginLogLevel(level: PluginLogLevel)
 
     suspend fun clearPluginLogs()
 
@@ -62,10 +63,26 @@ interface PluginRepository {
     /**
      * Installs [manifest], replacing an installed copy with the same id.
      *
+     * [grantedPermissions] is what the user agreed to in the install dialog. It defaults to the
+     * manifest's own [PluginManifest.declaredPermissions]: consent is the install screen's job, so
+     * the JSON importer (and tests) simply consent to the declaration.
+     *
      * @throws IllegalArgumentException when the manifest is unusable (blank/unsafe id, no script,
      *   or a script above [PluginManifest.MAX_SCRIPT_LENGTH]).
      */
-    suspend fun install(manifest: PluginManifest)
+    suspend fun install(
+        manifest: PluginManifest,
+        grantedPermissions: List<String> = manifest.declaredPermissions,
+    )
+
+    /**
+     * Replaces the grant set of an installed plugin (插件详情 → 撤销 / 授权).
+     *
+     * The manifest keeps declaring the permission, so revoking is reversible; a revoked permission
+     * makes the matching `ctx` calls answer `{ok=false, message="缺少权限 …"}` on the next run
+     * while the plugin and its screen stay installed.
+     */
+    suspend fun setGrantedPermissions(id: String, grantedPermissions: List<String>)
 
     /** Removes the plugin, its run record and its per-plugin key/value store. */
     suspend fun uninstall(id: String)

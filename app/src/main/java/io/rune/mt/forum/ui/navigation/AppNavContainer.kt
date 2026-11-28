@@ -40,9 +40,9 @@ import io.rune.mt.forum.R
 import io.rune.mt.forum.ui.page.miuix.settings.ForumBoardSettingsPage
 import io.rune.mt.forum.ui.page.miuix.settings.ForumCommentFilterPage
 import io.rune.mt.forum.ui.page.miuix.settings.ForumPluginPage
+import io.rune.mt.forum.ui.page.miuix.settings.PluginLogsPage
 import io.rune.mt.forum.ui.page.plugin.PluginScreenPage
 import io.rune.mt.forum.ui.page.miuix.settings.preferred.about.MiuixAboutPage
-import io.rune.mt.forum.ui.page.miuix.settings.preferred.mcp.MiuixMcpSettingsPage
 import io.rune.mt.forum.ui.page.miuix.settings.preferred.theme.MiuixThemeSettingsPage
 import io.rune.mt.forum.ui.util.rememberDeviceCornerRadius
 import org.koin.androidx.compose.koinViewModel
@@ -177,9 +177,10 @@ fun AppNavContainer(
             entry<Route.Theme>(swipeDismiss = swipeBackDirection) {
                 MiuixThemeSettingsPage()
             }
-            entry<Route.Mcp>(swipeDismiss = swipeBackDirection) {
-                MiuixMcpSettingsPage(enableBlur = useBlur)
-            }
+            // Route.Mcp has **no** entry any more: 设置 → MCP 服务 is a plugin now
+            // (plugin-packages/mcp-server), and rule 38's server is controlled only through
+            // `ctx.api.mcp.*`. The page composable is kept for a future native fallback, but
+            // nothing navigates to the route, so it is unreachable by design.
             entry<Route.ForumHome>(swipeDismiss = swipeBackDirection) {
                 ForumHomePage(
                     enableBlur = useBlur,
@@ -277,6 +278,12 @@ fun AppNavContainer(
             }
             entry<Route.Plugins>(swipeDismiss = swipeBackDirection) {
                 ForumPluginPage(
+                    enableBlur = useBlur,
+                    outerPadding = PaddingValues(),
+                )
+            }
+            entry<Route.PluginLogs>(swipeDismiss = swipeBackDirection) {
+                PluginLogsPage(
                     enableBlur = useBlur,
                     outerPadding = PaddingValues(),
                 )

@@ -65,4 +65,38 @@
     <string name="plugin_log_level_warn">Warning</string>
     <string name="plugin_log_level_error">Error</string>
     <string name="plugin_action_only_hint">This plugin has no screen — run it directly.</string>
+
+    <!-- 运行日志页（Route.PluginLogs）：关于页只留一行入口，日志本身独立成页。 -->
+    <string name="plugin_logs_level_all">All</string>
+    <string name="plugin_logs_no_match">No matching log lines</string>
+    <string name="plugin_logs_search_hint">Filter by keyword</string>
+    <string name="plugin_logs_follow_latest">Follow latest</string>
+    <string name="plugin_logs_copy_all">Copy all</string>
+    <string name="plugin_logs_copied">Run log copied</string>
+    <string name="plugin_logs_clear_title">Clear the run log?</string>
+    <string name="plugin_logs_clear_message">Every line recorded by all plugins will be removed.</string>
+    <string name="plugin_logs_entry_desc">Plugin runs, script output and errors</string>
+
+    <!-- 插件权限：安装时确认、卡片标签、详情里撤销都复用同一组名字。 -->
+    <string name="plugin_permission_network">Network access</string>
+    <string name="plugin_permission_network_desc">Send requests through the app session and anti-bot channel; only content you could already open.</string>
+    <string name="plugin_permission_session">Signed-in session</string>
+    <string name="plugin_permission_session_desc">Read whether you are signed in and browse the forum as you: threads, search and boards.</string>
+    <string name="plugin_permission_storage">Device data</string>
+    <string name="plugin_permission_storage_desc">Read and write local data: the plugin key/value store, browsing history, comment-filter rules and the thread cache.</string>
+    <string name="plugin_permission_image_host">Image host</string>
+    <string name="plugin_permission_image_host_desc">Upload pictures to the MT image host (img.binmt.cc) and get a link for post bodies.</string>
+    <string name="plugin_permission_ui">Host UI</string>
+    <string name="plugin_permission_ui_desc">Open in-app thread pages, ask for confirmation, and control host features such as the MCP server.</string>
+    <string name="plugin_permission_notify">Notifications</string>
+    <string name="plugin_permission_notify_desc">Show a notification (title + text) from the plugin.</string>
+    <string name="plugin_permissions_title">Permissions</string>
+    <string name="plugin_permissions_none">This plugin needs no extra permissions.</string>
+    <string name="plugin_permissions_count_format">%1$d permissions</string>
+    <string name="plugin_permission_revoke">Revoke</string>
+    <string name="plugin_permission_grant">Grant</string>
+    <string name="plugin_detail_action">Details</string>
+    <string name="plugin_install_permissions_title">“%1$s” needs these permissions</string>
+    <string name="plugin_install_permissions_message">They take effect as soon as the plugin is installed. You can revoke any of them later in its details.</string>
+    <string name="plugin_install_consent_action">Agree and install</string>
 </resources>
