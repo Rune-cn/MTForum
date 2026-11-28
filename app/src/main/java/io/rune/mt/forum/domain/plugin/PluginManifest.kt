@@ -130,6 +130,33 @@ data class PluginRepositoryConfig(
         branch = branch.trim(),
     )
 
+    /** The catalogue origin, `https://github.com/owner/repo`. */
+    fun url(): String = "https://github.com/" + owner + "/" + repo
+
+    companion object {
+        /**
+         * Accepts what a user actually pastes: a full GitHub URL (with or without `.git`,
+         * `/tree/<branch>`), or the `owner/repo[/branch]` shorthand. Returns null when unusable.
+         */
+        fun fromUrl(input: String): PluginRepositoryConfig? {
+            val text = input.trim()
+            if (text.isEmpty()) return null
+            val withoutScheme = text.removePrefix("https://").removePrefix("http://")
+            val path = withoutScheme.removePrefix("github.com/").trim('/')
+            if (path.isEmpty()) return null
+            val parts = path.split('/').filter { it.isNotEmpty() }
+            if (parts.size < 2) return null
+            val owner = parts[0]
+            val repo = parts[1].removeSuffix(".git")
+            var branch = DEFAULT_BRANCH
+            if (parts.size >= 3) {
+                branch = if (parts[2] == "tree" && parts.size >= 4) parts[3] else parts[2]
+            }
+            if (owner.isBlank() || repo.isBlank() || branch.isBlank()) return null
+            return PluginRepositoryConfig(owner, repo, branch)
+        }
+    }
+
     /** False when any part is blank: such a config can never build a URL. */
     val isComplete: Boolean
         get() = owner.isNotBlank() && repo.isNotBlank() && branch.isNotBlank()

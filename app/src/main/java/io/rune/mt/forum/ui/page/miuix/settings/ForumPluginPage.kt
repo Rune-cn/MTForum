@@ -109,9 +109,11 @@ fun ForumPluginPage(
 
     // Repository fields are edited locally and only written on 保存, so a half-typed owner never
     // triggers a fetch. The key is the stored value: a save (or an external change) re-seeds them.
-    var owner by remember(state.config.owner) { mutableStateOf(state.config.owner) }
-    var repo by remember(state.config.repo) { mutableStateOf(state.config.repo) }
-    var branch by remember(state.config.branch) { mutableStateOf(state.config.branch) }
+    // One link instead of three fields: paste https://github.com/owner/repo (a /tree/<branch>
+    // suffix and the owner/repo shorthand are both accepted).
+    var repoUrl by remember(state.config.owner, state.config.repo, state.config.branch) {
+        mutableStateOf(state.config.url())
+    }
 
     val unreadableFile = stringResource(R.string.plugin_install_local_unreadable)
     val pickFile = rememberLauncherForActivityResult(
@@ -255,25 +257,13 @@ fun ForumPluginPage(
                     )
                     Spacer(Modifier.height(8.dp))
                     MiuixHintTextField(
-                        value = owner,
-                        onValueChange = { owner = it },
-                        labelText = stringResource(R.string.plugin_source_owner_label),
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    MiuixHintTextField(
-                        value = repo,
-                        onValueChange = { repo = it },
-                        labelText = stringResource(R.string.plugin_source_repo_label),
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    MiuixHintTextField(
-                        value = branch,
-                        onValueChange = { branch = it },
-                        labelText = stringResource(R.string.plugin_source_branch_label),
+                        value = repoUrl,
+                        onValueChange = { repoUrl = it },
+                        labelText = stringResource(R.string.plugin_source_url_label),
                     )
                     Spacer(Modifier.height(10.dp))
                     Button(
-                        onClick = { viewModel.saveRepository(owner, repo, branch) },
+                        onClick = { viewModel.saveRepositoryUrl(repoUrl) },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(text = stringResource(R.string.plugin_source_save))

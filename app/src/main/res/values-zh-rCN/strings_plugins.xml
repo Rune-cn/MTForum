@@ -92,4 +92,5 @@
     <string name="plugin_install_permissions_title">“%1$s”需要以下权限</string>
     <string name="plugin_install_permissions_message">安装后立即生效；之后可以随时在插件详情里撤销。</string>
     <string name="plugin_install_consent_action">同意并安装</string>
+    <string name="plugin_source_url_label">仓库地址（https://github.com/owner/repo）</string>
 </resources>

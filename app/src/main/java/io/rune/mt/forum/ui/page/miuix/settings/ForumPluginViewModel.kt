@@ -211,6 +211,16 @@ class ForumPluginViewModel(
     }
 
     /** Saves the owner/repo/branch of the catalogue and reloads it. */
+    /** Saves the catalogue from one pasted link, e.g. `https://github.com/Rune-cn/MTForum-Plugins`. */
+    fun saveRepositoryUrl(input: String) {
+        val parsed = PluginRepositoryConfig.fromUrl(input)
+        if (parsed == null) {
+            _state.update { it.copy(message = "仓库地址无法识别，示例：https://github.com/owner/repo") }
+            return
+        }
+        saveRepository(parsed.owner, parsed.repo, parsed.branch)
+    }
+
     fun saveRepository(owner: String, repo: String, branch: String) {
         val config = PluginRepositoryConfig(owner = owner, repo = repo, branch = branch).normalized()
         if (!config.isComplete) {

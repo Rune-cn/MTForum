@@ -99,4 +99,5 @@
     <string name="plugin_install_permissions_title">“%1$s” needs these permissions</string>
     <string name="plugin_install_permissions_message">They take effect as soon as the plugin is installed. You can revoke any of them later in its details.</string>
     <string name="plugin_install_consent_action">Agree and install</string>
+    <string name="plugin_source_url_label">Repository URL (https://github.com/owner/repo)</string>
 </resources>

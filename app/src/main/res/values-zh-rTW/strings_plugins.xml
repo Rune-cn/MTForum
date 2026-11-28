@@ -92,4 +92,5 @@
     <string name="plugin_install_permissions_title">「%1$s」需要以下權限</string>
     <string name="plugin_install_permissions_message">安裝後立即生效；之後可以隨時在外掛詳情裡撤銷。</string>
     <string name="plugin_install_consent_action">同意並安裝</string>
+    <string name="plugin_source_url_label">儲存庫網址（https://github.com/owner/repo）</string>
 </resources>
