@@ -23,6 +23,7 @@ import io.rune.mt.forum.domain.forum.repository.ForumDraftRepository
 import io.rune.mt.forum.domain.forum.repository.ForumDraftService
 import io.rune.mt.forum.domain.forum.repository.ForumRepository
 import io.rune.mt.forum.domain.forum.repository.NoopCommentFilterRepository
+import io.rune.mt.forum.domain.plugin.PluginGate
 import io.rune.mt.forum.domain.forum.repository.NoopForumBoardPreferencesRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -172,6 +173,13 @@ class ForumViewModel(
      * Context; the production graph registers the files-backed one.
      */
     private val threadCache: ForumThreadCacheRepository = NoopForumThreadCacheRepository,
+    /**
+     * Whether the feature that owns a store is actually enabled as a plugin.
+     *
+     * 评论屏蔽 became a plugin; without this gate its saved rules would keep hiding floors after
+     * the plugin was switched off (owner report). Defaults to always-on for previews/tests.
+     */
+    private val pluginGate: PluginGate = PluginGate.AlwaysOn,
 ) : ViewModel() {
 
     /** Session is read for the reply composer (login gate + author identity). */
@@ -199,7 +207,11 @@ class ForumViewModel(
 
     init {
         viewModelScope.launch {
-            commentFilter.settings.collect { settings ->
+            combine(
+                commentFilter.settings,
+                pluginGate.observeEnabled(PLUGIN_COMMENT_FILTER),
+            ) { settings, enabled -> if (enabled) settings else CommentFilterSettings() }
+                .collect { settings ->
                 _filterRuntime.value = FilterRuntime(
                     settings = settings,
                     matcher = if (settings.masterEnabled) {

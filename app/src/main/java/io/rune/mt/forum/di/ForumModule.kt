@@ -18,6 +18,7 @@ import io.rune.mt.forum.data.forum.repository.ForumSearchHistoryRepositoryImpl
 import io.rune.mt.forum.data.forum.repository.ForumSessionStore
 import io.rune.mt.forum.data.forum.repository.ForumThreadHistoryRepositoryImpl
 import io.rune.mt.forum.data.image.ForumImageHostClient
+import io.rune.mt.forum.data.plugin.PluginGateImpl
 import io.rune.mt.forum.data.plugin.PluginRepositoryImpl
 import io.rune.mt.forum.data.plugin.PluginRunner
 import io.rune.mt.forum.data.plugin.PluginScriptStorage
@@ -158,4 +159,5 @@ val forumModule = module {
             json = get(),
         )
     }
+    single<io.rune.mt.forum.domain.plugin.PluginGate> { PluginGateImpl(get()) }
 }
