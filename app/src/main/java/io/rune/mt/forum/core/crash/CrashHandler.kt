@@ -38,6 +38,10 @@ object CrashHandler : Thread.UncaughtExceptionHandler {
         // 2) Write a dedicated crash dump file for the crash-log view
         writeCrashDump(time, t, e, stack)
 
+        // 2b) Leave a pending record so the next cold start opens the crash screen even when this
+        // process dies before the activity appears.
+        appContext?.let { CrashGate.save(it, time, stack) }
+
         // 3) Show the crash screen before the process dies (owner asked for one: 「闪退」 alone gave
         // no reason). It is a framework-only activity, so it still renders when app infra failed.
         runCatching {

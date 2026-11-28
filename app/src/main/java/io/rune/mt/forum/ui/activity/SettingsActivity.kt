@@ -19,6 +19,8 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import io.rune.mt.forum.R
+import io.rune.mt.forum.core.crash.CrashActivity
+import io.rune.mt.forum.core.crash.CrashGate
 import io.rune.mt.forum.domain.settings.model.preferences.ThemeState
 import io.rune.mt.forum.domain.settings.provider.ThemeStateProvider
 import io.rune.mt.forum.domain.settings.repository.AppSettingsRepository
@@ -70,6 +72,16 @@ class SettingsActivity :
         splashScreen?.setKeepOnScreenCondition { !isThemeLoaded }
 
         super.onCreate(savedInstanceState)
+
+        // A previous run crashed: open the crash screen before the shell. Doing it here (not in
+        // the crash handler) covers the case where the dying process never got to draw it.
+        if (savedInstanceState == null) {
+            CrashGate.takePending(this)?.let { (time, stack) ->
+                startActivity(CrashActivity.intent(this, time, stack))
+                finish()
+                return
+            }
+        }
 
         Timber.i("SettingsActivity created (cold start=%s)", savedInstanceState == null)
 
