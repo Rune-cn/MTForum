@@ -230,8 +230,14 @@ class PluginRunner(
     /** Decodes `screen(ctx)`'s return value; a bad shape is a clean screen failure, not a crash. */
     private fun decodeScreenSpec(value: LuaValue): ScreenSpec {
         val element = luaToJson(value)
+        // Lua has no type distinction the spec cares about for identifiers: a plugin that writes
+        // `id = item.tid` produces the number 1, while Row.id is a String. Coerce the known string
+        // fields instead of failing the whole screen (a real report: "rows[0].id expected quote").
+        val normalised = STRING_ONLY_KEYS.replace(element.toString()) { match ->
+            "\"" + match.groupValues[1] + "\":\"" + match.groupValues[2] + "\""
+        }
         return runCatching {
-            json.decodeFromString(ScreenSpec.serializer(), element.toString())
+            json.decodeFromString(ScreenSpec.serializer(), normalised)
         }.getOrElse { error ->
             throw IllegalStateException("screen(ctx) 返回的界面不符合规格：" + firstLine(error))
         }
@@ -681,6 +687,9 @@ class PluginRunner(
 
     private companion object {
         const val TAG = "PluginRunner"
+
+        /** Numeric values these fields may arrive with, coerced to JSON strings. */
+        val STRING_ONLY_KEYS = Regex("\"(id|key|actionId|rowId)\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)")
         const val ENTRY_RUN = "onRun"
         const val ENTRY_APP_START = "onAppStart"
         const val ENTRY_SCREEN = "screen"

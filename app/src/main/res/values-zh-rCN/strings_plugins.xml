@@ -57,4 +57,5 @@
     <string name="plugin_log_level_info">信息</string>
     <string name="plugin_log_level_warn">警告</string>
     <string name="plugin_log_level_error">错误</string>
+    <string name="plugin_action_only_hint">这个插件没有界面，可以直接运行。</string>
 </resources>

@@ -95,14 +95,6 @@ fun ForumPluginPage(
 
     var pendingUninstall by remember { mutableStateOf<PluginManifest?>(null) }
 
-    // 运行日志: severity floor + optional single-plugin filter, both local to the page.
-    val pluginLogs by viewModel.pluginLogs.collectAsStateWithLifecycle()
-    val logLevel: PluginLogLevel by viewModel.logLevel.collectAsStateWithLifecycle()
-    var logPlugin by remember { mutableStateOf<String?>(null) }
-    val logPluginNames = remember(pluginLogs) { pluginLogs.map { it.pluginName }.filter { it.isNotBlank() }.distinct() }
-    val filteredLogs = pluginLogs.filter { entry ->
-        entry.level.rank >= logLevel.rank && (logPlugin == null || entry.pluginName == logPlugin)
-    }
 
     // Repository fields are edited locally and only written on 保存, so a half-typed owner never
     // triggers a fetch. The key is the stored value: a save (or an external change) re-seeds them.
@@ -261,61 +253,6 @@ fun ForumPluginPage(
                 }
             }
         }
-
-        // ---- 运行日志 ---------------------------------------------------------
-        item { SmallTitle(stringResource(R.string.plugin_logs_title)) }
-        item {
-            Row(
-                modifier = Modifier.padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PluginLogLevel.entries.forEach { level ->
-                    LogChip(
-                        text = logLevelLabel(level),
-                        selected = logLevel == level,
-                        onClick = { viewModel.setLogLevel(level) },
-                    )
-                }
-            }
-        }
-        if (logPluginNames.isNotEmpty()) {
-            item {
-                Row(
-                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    LogChip(
-                        text = stringResource(R.string.plugin_logs_plugin_all),
-                        selected = logPlugin == null,
-                        onClick = { logPlugin = null },
-                    )
-                    logPluginNames.take(3).forEach { name ->
-                        LogChip(text = name, selected = logPlugin == name, onClick = { logPlugin = name })
-                    }
-                }
-            }
-        }
-        if (filteredLogs.isEmpty()) {
-            item {
-                Text(
-                    text = stringResource(R.string.plugin_logs_empty),
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
-        } else {
-            items(items = filteredLogs.take(100), key = { "log_" + it.at + "_" + it.message.hashCode() }) { entry ->
-                PluginLogRow(entry)
-            }
-        }
-        item {
-            TextButton(
-                text = stringResource(R.string.plugin_logs_clear),
-                onClick = viewModel::clearLogs,
-                modifier = Modifier.padding(start = 8.dp),
-            )
-        }
     }
 
     pendingUninstall?.let { manifest ->
@@ -470,60 +407,3 @@ private fun AvailablePluginCard(manifest: PluginManifest, onInstall: () -> Unit)
     }
 }
 
-/** One filter chip of the log section (severity floor / plugin name). */
-@Composable
-private fun LogChip(text: String, selected: Boolean, onClick: () -> Unit) {
-    if (selected) {
-        Button(onClick = onClick) { Text(text = text) }
-    } else {
-        TextButton(text = text, onClick = onClick)
-    }
-}
-
-@Composable
-private fun logLevelLabel(level: PluginLogLevel): String = when (level) {
-    PluginLogLevel.DEBUG -> stringResource(R.string.plugin_log_level_debug)
-    PluginLogLevel.INFO -> stringResource(R.string.plugin_log_level_info)
-    PluginLogLevel.WARN -> stringResource(R.string.plugin_log_level_warn)
-    PluginLogLevel.ERROR -> stringResource(R.string.plugin_log_level_error)
-}
-
-/** One log line: severity tag, plugin name and the message. */
-@Composable
-private fun PluginLogRow(entry: PluginLogEntry) {
-    val tint = when (entry.level) {
-        PluginLogLevel.DEBUG -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-        PluginLogLevel.INFO -> MiuixTheme.colorScheme.primary
-        PluginLogLevel.WARN -> MiuixTheme.colorScheme.error.copy(alpha = 0.75f)
-        PluginLogLevel.ERROR -> MiuixTheme.colorScheme.error
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Text(
-            text = entry.level.name.take(1),
-            modifier = Modifier.width(18.dp),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = tint,
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = entry.message,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-                color = MiuixTheme.colorScheme.onSurface,
-            )
-            if (entry.pluginName.isNotBlank()) {
-                Text(
-                    text = entry.pluginName,
-                    fontSize = 10.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
-        }
-    }
-}

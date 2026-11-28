@@ -64,4 +64,5 @@
     <string name="plugin_log_level_info">Info</string>
     <string name="plugin_log_level_warn">Warning</string>
     <string name="plugin_log_level_error">Error</string>
+    <string name="plugin_action_only_hint">This plugin has no screen — run it directly.</string>
 </resources>

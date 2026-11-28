@@ -166,6 +166,14 @@ fun PluginScreenPage(
                 }
             }
 
+            is PluginScreenBody.ActionOnly -> item(key = "action_only") {
+                ActionOnlyCard(
+                    pluginName = current.pluginName,
+                    busy = state.busy,
+                    onRun = viewModel::runScript,
+                )
+            }
+
             is PluginScreenBody.Failed -> item(key = "failed") {
                 FailedCard(reason = current.reason, onRetry = viewModel::retry)
             }
@@ -394,6 +402,34 @@ private fun ActionsCard(
                         Text(text = button.label.ifBlank { button.id })
                     }
                 }
+            }
+        }
+    }
+}
+
+/** A script-only plugin: no declarative screen, so the page just runs it. */
+@Composable
+private fun ActionOnlyCard(
+    pluginName: String,
+    busy: Boolean,
+    onRun: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = pluginName,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.plugin_action_only_hint),
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = { if (!busy) onRun() }, modifier = Modifier.fillMaxWidth()) {
+                Text(text = stringResource(R.string.plugin_run_action))
             }
         }
     }

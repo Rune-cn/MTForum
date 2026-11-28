@@ -3,6 +3,7 @@
 
 package io.rune.mt.forum.ui.page.miuix.settings.preferred.about
 import io.rune.mt.forum.ui.page.miuix.settings.preferred.MiuixUpdateSheet
+import io.rune.mt.forum.ui.page.miuix.settings.PluginRunLogSection
 import io.rune.mt.forum.ui.page.miuix.widgets.MiuixBlockingLoadingDialog
 
 import androidx.activity.compose.BackHandler
@@ -757,6 +758,9 @@ private fun AboutContentBody(
 
                     Spacer(modifier = Modifier.height(12.dp))
                 }
+            }
+            item(key = "plugin_logs") {
+                PluginRunLogSection()
             }
         }
 

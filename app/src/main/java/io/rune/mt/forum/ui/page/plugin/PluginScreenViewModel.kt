@@ -28,6 +28,12 @@ sealed interface PluginScreenBody {
     data class Loaded(val pluginName: String, val spec: ScreenSpec) : PluginScreenBody
 
     data class Failed(val reason: String) : PluginScreenBody
+
+    /**
+     * A script plugin with no UI (only `main`/`onAppStart`, e.g. 自动签到): the page offers a
+     * single 运行 button instead of a dead "no screen(ctx)" error.
+     */
+    data class ActionOnly(val pluginName: String) : PluginScreenBody
 }
 
 /** State of one [PluginScreenPage]. */
@@ -105,6 +111,19 @@ class PluginScreenViewModel(
             load(pluginId)
         } else {
             viewModelScope.launch { render() }
+        }
+    }
+
+    /** Runs a UI-less script plugin from the [PluginScreenBody.ActionOnly] card. */
+    fun runScript() {
+        val current = manifest ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true) }
+            val result = runCatching { repository.run(current.id) }.getOrNull()
+            _state.update {
+                it.copy(busy = false, message = result?.message ?: "运行失败")
+            }
+            if (result?.ok == true) render()
         }
     }
 
@@ -202,15 +221,18 @@ class PluginScreenViewModel(
             Timber.tag(TAG).w(error, "plugin %s screen failed", current.id)
             null
         }
-        _state.value = if (rendered != null && rendered.ok && rendered.spec != null) {
-            PluginScreenState(
-                body = PluginScreenBody.Loaded(pluginName = current.name, spec = rendered.spec),
-            )
-        } else {
-            PluginScreenState(
-                body = PluginScreenBody.Failed(
-                    rendered?.message?.takeIf { it.isNotBlank() } ?: "插件运行失败",
-                ),
+        val reason = rendered?.message.orEmpty()
+        _state.value = when {
+            rendered != null && rendered.ok && rendered.spec != null ->
+                PluginScreenState(
+                    body = PluginScreenBody.Loaded(pluginName = current.name, spec = rendered.spec),
+                )
+
+            reason.contains("没有定义 screen") ->
+                PluginScreenState(body = PluginScreenBody.ActionOnly(pluginName = current.name))
+
+            else -> PluginScreenState(
+                body = PluginScreenBody.Failed(reason.takeIf { it.isNotBlank() } ?: "插件运行失败"),
             )
         }
     }
