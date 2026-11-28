@@ -4,12 +4,11 @@ package io.rune.mt.forum.domain.plugin
 import kotlinx.serialization.Serializable
 
 /**
- * One plugin as it arrives from the remote `plugins.json`, from a local `.json` file, or from
- * the built-in catalogue.
+ * One plugin as it arrives from the remote `plugins.json` or from a local `.json` package.
  *
- * A manifest is **data only**: either it points at a built-in screen ([builtin]) or it carries the
- * Lua source that the host executes ([script]). Both fields are optional so one document can
- * describe a built-in row and a script plugin with the same schema.
+ * A manifest is **data only**: it carries the Lua source that the host executes ([script]).
+ * Plugins describe their own UI (see [io.rune.mt.forum.domain.plugui.ScreenSpec]) instead of
+ * pointing at a native page.
  *
  * [id] is the stable identity used by the install state, the per-plugin key/value store and the
  * run records, so it must survive edits: it is the only key those maps use.
@@ -17,7 +16,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class PluginManifest(
     /**
-     * Stable identifier, e.g. `history` (built-in) or `daily-signin` (script).
+     * Stable identifier, e.g. `thread-history` or `daily-signin`.
      *
      * Defaults to blank so one hand-edited entry cannot make a whole `plugins.json` undecodable;
      * [hasUsableId] is the gate every caller uses, and installing rejects a blank id.
@@ -27,6 +26,8 @@ data class PluginManifest(
     val name: String = "",
     /** Manifest version as printed on the card. */
     val version: String = "1.0.0",
+    /** Monotonic build number for a future update check; unused by the current host. */
+    val versionCode: Int = 0,
     /** One or two lines explaining what the plugin does. */
     val description: String = "",
     /**
@@ -36,19 +37,9 @@ data class PluginManifest(
      * pointer at the picked file, so deleting the download cannot break an installed plugin.
      */
     val script: String? = null,
-    /**
-     * Built-in page identifier: `history`, `filter`, `board`, `mcp` or `cache`.
-     *
-     * A built-in plugin has no script: "running" it only opens the existing screen, which is why
-     * the five pre-existing features became cards without any of their logic moving.
-     */
-    val builtin: String? = null,
-    /** Whether a freshly installed copy starts enabled. Built-ins ship enabled. */
+    /** Whether a freshly installed copy starts enabled. Script plugins ship off unless asked. */
     val enabledByDefault: Boolean = false,
 ) {
-    /** True when this row opens an app screen instead of executing a script. */
-    val isBuiltin: Boolean get() = !builtin.isNullOrBlank()
-
     /** True when there is Lua source to execute. */
     val hasScript: Boolean get() = !script.isNullOrBlank()
 

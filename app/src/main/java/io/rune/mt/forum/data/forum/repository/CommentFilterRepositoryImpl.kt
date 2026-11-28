@@ -81,6 +81,16 @@ class CommentFilterRepositoryImpl(
             }
         }
 
+    override suspend fun setRuleEnabled(id: String, enabled: Boolean) = withContext(Dispatchers.IO) {
+        mutate { current ->
+            current.copy(
+                rules = current.rules.map {
+                    if (it.id == id) it.copy(enabled = enabled) else it
+                },
+            )
+        }
+    }
+
     override suspend fun deleteRule(id: String) = withContext(Dispatchers.IO) {
         mutate { current -> current.copy(rules = current.rules.filterNot { it.id == id }) }
     }

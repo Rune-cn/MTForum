@@ -38,6 +38,15 @@ interface CommentFilterRepository {
     /** Replaces the pattern/type of [id], validating the new pattern the same way as [addRule]. */
     suspend fun updateRule(id: String, pattern: String, type: CommentFilterRuleType)
 
+    /**
+     * Enables/disables one rule without touching its pattern or type.
+     *
+     * The settings screen only ships a global switch today, but the rule model already carries
+     * [CommentFilterRule.enabled] and the matcher honours it; the plugin host needs a way to flip
+     * it per row. A store that does not model the flag can keep the default no-op.
+     */
+    suspend fun setRuleEnabled(id: String, enabled: Boolean) = Unit
+
     /** Removes the rule with [id]; a no-op when it does not exist. */
     suspend fun deleteRule(id: String)
 

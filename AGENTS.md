@@ -22,7 +22,7 @@
 
 - `data/forum/` — 反爬、Cookie、HTTP（含 multipart）、HTML 解析、表情目录、仓库
 - `domain/forum/` — 领域模型与仓库接口（含 `ForumMessaging.kt`：私信/收藏/发帖模型）
-- `domain/plugin/` + `data/plugin/` — 插件模型、Lua 宿主、内置目录、远程清单与安装态（见规则 41）
+- `domain/plugin/` + `domain/plugui/` + `data/plugin/` — 插件模型、Lua 宿主、声明式 UI 规格、宿主数据 API、远程清单与安装态（见规则 41）
 - `ui/page/forum/` — 首页/列表/帖子/导读/私信/发帖、正文渲染、回复、表情选择、图片查看
 - `ui/page/login/` — 登录
 - `ui/page/miuix/` — 设置、主题、关于、共享组件
@@ -386,23 +386,41 @@ bash tools/build.sh :app:lintVitalStableRelease    # 改字符串后必跑
     新增可重复路由时必须同时改 `Routes.kt` 的 `withNavigationInstance` / `isSameDestinationAs`，
     且**不要**绕过 `Navigator` 直接 `backStack.add`（会跳过 instance 分配）。见 HANDOVER §34。
 
-41. **插件中心是插件的唯一入口**：设置 → 插件（`Route.Plugins`）的卡片是 浏览历史 / 评论屏蔽 /
-    板块管理 / MCP 服务 / 帖子缓存 与远程脚本插件的入口。设置页不再有那四行（也不要加回来）；
-    「论坛」分组只留「我的收藏」「草稿」。
-    - 内置插件只在 `data/plugin/BuiltinPlugins.kt` 声明（`builtin` = history/filter/board/mcp/cache，
-      中文名与描述、默认启用）；卡片「打开」与脚本的 `ctx.ui.open(id)` 都经
-      `ui/navigation/Routes.kt` 的 `pluginBuiltinRoute()` 解析成原路由——不要为插件复制页面逻辑，
-      也不要让数据层持有 Navigator（一律走 `PluginUiBridge` → `AppNavContainer`）。
-    - 远程清单只有 `plugins.json`（raw.githubusercontent，owner/repo/branch 存 settings DataStore）；
-      失败（离线/404/坏 JSON/15s callTimeout）只显示内置并在页面顶部给一行原因。安装态存整份
-      manifest（`plugin_installed_v1`），本地安装把脚本文本复制进来，绝不引用外部文件。
-    - Lua 沙箱在 `data/plugin/PluginRunner.kt`：每次全新 Globals、nil 掉 os/io/package/require/debug/
-      luajava/load*/dofile，整段 `withTimeout(10s)` + `Dispatchers.IO`，`ctx` 只有
-      log / toast / storage / forum / imageHost / http / ui；宿主 suspend 调用用
-      `runBlocking(Dispatchers.IO)` 桥接。异常只记录并返回失败（`PluginRunResult`），绝不崩 App。
-    - 帖子缓存：`ForumViewModel.loadThreadPage` 成功后写 `filesDir/thread_cache/<tid>.json`（只第 1 页、
-      上限 200、LRU，索引 `index.json` 含开关）；失败且屏上还没有楼层时回退读缓存并置
-      `cachedAt`（帖子页显示「来自缓存 · 时间」，不显示错误卡）；开关关闭则既不写也不读。
+41. **插件是真插件：插件用 Lua 自己描述界面，宿主只渲染 + 提供数据 API**。
+    设置 → 插件（`Route.Plugins`）列出已安装的脚本插件，卡片两个 icon：**打开**（push
+    `Route.PluginScreen(pluginId)`，渲染插件的声明式界面）与**卸载**（二次确认），开关仍用
+    `Switch`。**不再有「打开原生页」的内置卡片**，`BuiltinPlugins` 与 `pluginBuiltinRoute` 已删除；
+    原来的 history/filter/board/mcp/cache 五个原生 Route 暂时保留但**不再从设置页/插件卡片进入**
+    （下一步再迁板块管理与 MCP）。设置页「论坛」分组只留「我的收藏」「草稿」。
+    - **声明式规格**在 `domain/plugui/ScreenSpec.kt`（`@Serializable`）：`ScreenSpec{title, sections}`，
+      `Section` 是 sealed（`text / note / list(rows) / form(fields) / actions(buttons)`，用 `kind`
+      判别）；`Row{id,title,subtitle?,toggle?,actionId?,destructive}`，`toggle` 既可为 boolean 也可为
+      `{key,value}`（`RowToggle` 自定义序列化）；`Field{key,label,value,kind=TEXT|SWITCH}`；
+      `Button{id,label,destructive,primary}`。插件返回 Lua table，宿主先转 JSON 再 decode（`luaToJson`）。
+    - **渲染页**在 `ui/page/plugin/`：`PluginScreenViewModel` 加载插件 → 调 Lua `screen(ctx)` →
+      渲染 `ScreenSpec`；交互时调 `action(ctx, id, data)`（`data = {rowId,key,value,<表单字段>}`），
+      动作执行完**重新调 `screen()`** 刷新。界面全部走 Miuix（`MiuixPageScaffold` / `Card` / `Switch` /
+      `MiuixHintTextField` / `MiuixConfirmDialog`），列表行用 `miuixGroupedItems` 分组卡片；空/错误
+      分开，脚本抛错显示「插件运行失败」+ 原因且不崩 App。**行的开关统一走 `action(ctx,"toggle",…)`**；
+      按钮把已填表单字段一起提交。
+    - **宿主数据 API**（`ctx.api`，见 `domain/plugui/PluginUiApi.kt` + `data/plugin/PluginUiApiImpl.kt`，
+      全部 suspend→`runBlocking(Dispatchers.IO)`）：`api.history.list/remove/clear`（→
+      `ForumThreadHistoryRepository`）、`api.filter.list/settings/add/setEnabled/remove/setMaster/setFilterOp`
+      （→ `CommentFilterRepository`；为逐条启停新增了 `setRuleEnabled` 默认方法）、
+      `api.cache.stats/clear/setEnabled`（→ `ForumThreadCacheRepository`）。**不新增任何存储/网络**。
+    - **导航与确认**：`ctx.nav.openThread(tid,title)` 与 `ctx.confirm(message)->bool` 都经
+      `PluginUiBridge`（`PluginNavigation` flow + `PluginConfirmRequest` 的 `CompletableDeferred`），
+      `PluginScreenPage` 是唯一订阅者：前者 `navigator.push(Route.ForumThread)`，后者弹
+      `MiuixConfirmDialog` 并把答案回灌 Lua。数据层仍不持有 Navigator。
+    - **Lua 沙箱**在 `data/plugin/PluginRunner.kt`：每次全新 Globals、nil 掉 os/io/package/require/debug/
+      luajava/load*/dofile，整段 `withTimeout(10s)` + `Dispatchers.IO`；`ctx` = log / toast / storage /
+      forum / imageHost / http / **api / nav / confirm**。`screen(ctx)` 返回的表会先转成 JSON 再
+      `ScreenSpec` 解码；异常/超时/坏表一律返回失败结果，绝不崩 App。**确认对话框会阻塞 Lua 线程**，
+      超过 10s 会按超时处理（已知限制）。
+    - 远程清单仍只有 `plugins.json`（raw.githubusercontent，owner/repo/branch 存 settings DataStore）；
+      失败（离线/404/坏 JSON/15s callTimeout）只在页面顶部给一行原因。安装态存整份 manifest
+      （`plugin_installed_v1`），本地安装把脚本文本复制进来，绝不引用外部文件。帖子缓存本身仍由
+      `ForumViewModel.loadThreadPage` 写入（只第 1 页、上限 200、LRU、开关）——插件只负责查看/清空/开关。
 
 ## Miuix 双风格（OS3 / OS4）
 

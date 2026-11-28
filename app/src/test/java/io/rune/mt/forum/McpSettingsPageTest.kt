@@ -139,17 +139,16 @@ class McpSettingsPageTest {
     }
 
     /**
-     * The MCP page is now reached from 设置 → 插件 → MCP 服务.
+     * The MCP page is no longer linked from the plugin centre.
      *
-     * The 其他 row was removed on request together with 浏览历史 / 评论屏蔽 / 板块管理: they are plugin
-     * cards now. The contract moves with the entry instead of disappearing — the settings page
-     * points at the plugin centre, the built-in catalogue still lists the MCP card, and the
-     * page-id table still resolves it to [Route.Mcp]. A source scan (not a compose) for the same
-     * reason as before: `MiuixPreferredPage` is an inline `LazyListScope` that needs the whole
-     * Koin graph.
+     * The five fake built-in cards (浏览历史 / 评论屏蔽 / 板块管理 / MCP 服务 / 帖子缓存) were removed
+     * when plugins became real declarative packages; the settings page still points at the plugin
+     * centre, and [Route.Mcp] survives only so the next migration step can move it. A source scan
+     * (not a compose) for the same reason as before: `MiuixPreferredPage` is an inline
+     * `LazyListScope` that needs the whole Koin graph.
      */
     @Test
-    fun `mcp entry lives in the plugin centre`() {
+    fun `mcp page is no longer a fake built-in card`() {
         fun source(relative: String): String =
             File("src/main/java/io/rune/mt/forum/$relative")
                 .also { assertTrue("source not found at ${it.absolutePath}", it.isFile) }
@@ -161,24 +160,21 @@ class McpSettingsPageTest {
             settings.contains("Route.Plugins"),
         )
         assertTrue(
-            "the MCP row must be gone from the settings page (it is a plugin card now)",
+            "the MCP row must be gone from the settings page",
             !settings.contains("Route.Mcp"),
         )
 
-        val builtins = source("data/plugin/BuiltinPlugins.kt")
-        assertTrue(
-            "the built-in catalogue must keep the MCP card",
-            builtins.contains("const val MCP"),
-        )
-        assertTrue(
-            "the MCP card must name its built-in page id",
-            builtins.contains("builtin = MCP"),
-        )
+        val builtins = File("src/main/java/io/rune/mt/forum/data/plugin/BuiltinPlugins.kt")
+        assertTrue("the fake built-in catalogue must be deleted", !builtins.exists())
 
         val routes = source("ui/navigation/Routes.kt")
         assertTrue(
-            "the mcp page id must still resolve to Route.Mcp",
-            routes.contains("\"mcp\" -> Route.Mcp"),
+            "Route.Mcp is kept for the next migration step",
+            routes.contains("data object Mcp"),
+        )
+        assertTrue(
+            "the built-in page-id resolver must be gone",
+            !routes.contains("pluginBuiltinRoute"),
         )
     }
 

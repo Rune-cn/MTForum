@@ -33,14 +33,15 @@ app/src/main/java/io/rune/mt/forum/
 │   │   ├── McpRequestThrottle.kt     120 请求/分钟滑动窗口（429）
 │   │   ├── McpLimits.kt              64KB body / 16KB 头 / 4k 单楼 / 48k 单结果
 │   │   └── McpServerControllerImpl.kt  观察设置流 → 启动/停止/重绑 socket
-│   ├── plugin/                       插件模型（LuaJ 宿主 + 内置目录）
+│   ├── plugin/                       插件宿主（Lua 脚本 + 声明式 UI）
 │   │   ├── PluginRunner.kt            Lua 沙箱：只暴露 ctx；nil 掉 os/io/package/require/debug/luajava；
-│   │   │                             10s 上限；ctx 的宿主调用用 runBlocking(IO) 桥接（见 HANDOVER §36）
+│   │   │                             10s 上限；ctx = log/toast/storage/forum/imageHost/http/api/nav/confirm；
+│   │   │                             screen(ctx) 的表转 JSON 再 decode 成 ScreenSpec（见 HANDOVER §37）
 │   │   ├── PluginRepositoryImpl.kt    远程 plugins.json（15s callTimeout）+ 安装态/仓库配置/运行记录
 │   │   │                              （settings DataStore：plugin_installed_v1 / plugin_repository_v1 / plugin_runtime_v1）
-│   │   ├── BuiltinPlugins.kt          history/filter/board/mcp/cache 五个内置插件（中文名与描述，默认启用）
+│   │   ├── PluginUiApiImpl.kt         宿主数据 API：history / filter / cache 三个适配器（无新存储）
 │   │   ├── PluginScriptStorage.kt     每插件独立 KV（SharedPreferences plugin_storage）
-│   │   └── PluginUiBridge.kt          脚本/VM → 页面 id 的通道（AppNavContainer 解析成 Route）
+│   │   └── PluginUiBridge.kt          ctx.nav / ctx.confirm 的通道（PluginScreenPage 订阅）
 │   └── updater/                      更新检查（指向本仓库 Releases）
 │       ├── OnlineUpdateRepositoryImpl.kt   HTTP + 缓存 + `checkState`（Idle/Checking/Settled）生命周期
 │       ├── UpdateCheckEngine.kt            纯决策管线：策略 → feed → 选 asset → 版本比较 → 确定结果
@@ -57,6 +58,8 @@ app/src/main/java/io/rune/mt/forum/
 │   ├── mcp/                          McpEndpoint / McpServerController / McpToolCatalog（设置页共用）
 │   ├── plugin/                       PluginManifest / PluginPackage / InstalledPlugin / PluginRepository
 │   │                                 / PluginRepositoryConfig / PluginRunResult / PluginRunRecord
+│   ├── plugui/                       ScreenSpec / Section(text|note|list|form|actions) / Row / RowToggle
+│   │                                 / Field / Button；PluginUiApi（ctx.api 的数据契约）
 │   └── updater/
 ├── di/
 │   ├── ForumModule.kt                论坛 Koin 模块
@@ -69,9 +72,9 @@ app/src/main/java/io/rune/mt/forum/
 │   ├── crash/ · i18n/ · device/ · env/ · reflection/
 ├── ui/
 │   ├── navigation/
-│   │   ├── Routes.kt                 Main / About / Theme / Mcp / Plugins / ThreadCache / Login
+│   │   ├── Routes.kt                 Main / About / Theme / Mcp / Plugins / PluginScreen / ThreadCache / Login
 │   │   │                             / ForumList / ForumThread / PrivateConversation / NewThread
-│   │   │                             / Favorites / Drafts；pluginBuiltinRoute() 把内置插件 id 映射成路由
+│   │   │                             / Favorites / Drafts（旧的 builtin 页面路由保留，但不再从插件进入）
 │   │   └── AppNavContainer.kt        NavDisplay + entry 注册
 │   ├── page/
 │   │   ├── forum/                    论坛页面层
@@ -96,7 +99,7 @@ app/src/main/java/io/rune/mt/forum/
 │   │   │   ├── ForumViewModel.kt     VM + 各页面 State（含 threadDisplay 评论过滤 + homeBoards 板块排序
 │   │   │   │                          + 帖子缓存的写入/失败回退 cachedAt）
 │   │   │   ├── ForumThreadCache.kt   帖子缓存：filesDir/thread_cache/<tid>.json + index.json（开关 + LRU，上限 200）
-│   │   │   ├── ForumThreadCachePage.kt / ViewModel  设置 → 插件 → 帖子缓存（占用/条目数/开关/清空）
+│   │   │   ├── ForumThreadCachePage.kt / ViewModel  帖子缓存原生页（占用/条目数/开关/清空；保留，不再从插件进入）
 │   │   │   ├── ForumCommentFilterViewModel.kt  评论屏蔽设置页 VM
 │   │   │   ├── ForumBoardSettingsViewModel.kt  板块顺序/隐藏设置页 VM
 │   │   │   ├── ReplyComposer.kt      回复底部面板（与签到共用 `MiuixBottomSheet`，引用 + 表情，无草稿）
@@ -107,9 +110,12 @@ app/src/main/java/io/rune/mt/forum/
 │   │   ├── main/forum/               论坛 VM 与 State（旧位置，保留兼容）
 │   │   ├── miuix/
 │   │   │   ├── settings/             设置页（账号区块、主题入口、关于、插件入口）
-│   │   │   │                          + ForumPluginPage/ViewModel（插件卡片：开关/打开/运行/卸载/日志/仓库）
-│   │   │   │                          + ForumCommentFilterPage / ForumBoardSettingsPage（由插件卡片进入）
+│   │   │   │                          + ForumPluginPage/ViewModel（插件卡片：开关/打开(icon)/卸载(icon)/仓库）
+│   │   │   │                          + ForumCommentFilterPage / ForumBoardSettingsPage（旧页保留）
 │   │   │   └── widgets/              共享组件（页面脚手架、顶栏、滚动条、分组卡片、底部面板 `MiuixBottomSheet` 等）
+│   │   ├── plugin/                  声明式插件界面
+│   │   │   ├── PluginScreenPage.kt   渲染 ScreenSpec（Miuix：卡片/开关/表单/动作，分组卡片）
+│   │   │   └── PluginScreenViewModel.kt  screen(ctx) → 渲染；action(ctx,…) → 重新 screen()
 │   │   └── theme/ · library/ · animation/
 └── App.kt
 ```

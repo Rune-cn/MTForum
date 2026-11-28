@@ -35,6 +35,9 @@
     <string name="plugin_catalog_error_format">远程清单不可用：%1$s</string>
     <string name="plugin_empty">还没有安装插件</string>
 
+    <string name="plugin_screen_error_title">插件运行失败</string>
+    <string name="plugin_screen_confirm_title">确认操作</string>
+
     <string name="thread_cache_title">帖子缓存</string>
     <string name="thread_cache_switch_title">启用帖子缓存</string>
     <string name="thread_cache_switch_desc">帖子加载成功后把正文与楼层存到本机（最多 200 条）</string>

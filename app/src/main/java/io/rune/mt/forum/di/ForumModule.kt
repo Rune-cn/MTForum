@@ -21,6 +21,7 @@ import io.rune.mt.forum.data.image.ForumImageHostClient
 import io.rune.mt.forum.data.plugin.PluginRepositoryImpl
 import io.rune.mt.forum.data.plugin.PluginRunner
 import io.rune.mt.forum.data.plugin.PluginScriptStorage
+import io.rune.mt.forum.data.plugin.PluginUiApiImpl
 import io.rune.mt.forum.data.plugin.PluginUiBridge
 import io.rune.mt.forum.domain.forum.model.ImageHostGateway
 import io.rune.mt.forum.domain.forum.repository.CommentFilterRepository
@@ -31,6 +32,7 @@ import io.rune.mt.forum.domain.forum.repository.ForumRepository
 import io.rune.mt.forum.domain.forum.repository.ForumSearchHistoryRepository
 import io.rune.mt.forum.domain.forum.repository.ForumThreadHistoryRepository
 import io.rune.mt.forum.domain.plugin.PluginRepository
+import io.rune.mt.forum.domain.plugui.PluginUiApi
 import io.rune.mt.forum.ui.page.forum.ForumThreadCacheRepository
 import io.rune.mt.forum.ui.page.forum.ForumThreadCacheRepositoryImpl
 import java.io.File
@@ -120,10 +122,15 @@ val forumModule = module {
     // graph cannot guess (a Context, a File, another interface), and Koin's reflection-free DSL
     // resolves **every** parameter, default or not (rule 34).
     //
-    // The page id channel is the one bridge between a running script and the navigator: the script
-    // publishes history/filter/board/mcp/cache, AppNavContainer resolves the route.
+    // The bridge is the one channel between a running script and the UI: `ctx.nav` publishes an
+    // open-thread request and `ctx.confirm` parks a deferred the plugin screen answers.
     single { PluginUiBridge() }
     single { PluginScriptStorage(androidContext()) }
+    // The host data API a script reaches through `ctx.api` — plain adapters over the three
+    // existing local repositories, never a second store.
+    single<PluginUiApi> {
+        PluginUiApiImpl(history = get(), filter = get(), cache = get())
+    }
     single {
         PluginRunner(
             http = get(),
@@ -131,6 +138,8 @@ val forumModule = module {
             imageHost = get(),
             storage = get(),
             uiBridge = get(),
+            uiApi = get(),
+            json = get(),
             context = androidContext(),
         )
     }

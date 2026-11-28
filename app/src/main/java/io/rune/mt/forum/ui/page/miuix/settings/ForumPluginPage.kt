@@ -2,24 +2,25 @@
 package io.rune.mt.forum.ui.page.miuix.settings
 
 import android.net.Uri
-import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,8 +40,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.rune.mt.forum.R
 import io.rune.mt.forum.domain.plugin.PluginManifest
-import io.rune.mt.forum.domain.plugin.PluginRunRecord
 import io.rune.mt.forum.ui.navigation.LocalNavigator
+import io.rune.mt.forum.ui.navigation.Route
 import io.rune.mt.forum.ui.page.miuix.widgets.MiuixBackButton
 import io.rune.mt.forum.ui.page.miuix.widgets.MiuixConfirmDialog
 import io.rune.mt.forum.ui.page.miuix.widgets.MiuixHintTextField
@@ -59,20 +59,19 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 设置 → 插件: the plugin centre.
  *
- * Every plugin is one card: name, version, description, the enable switch, and the action its kind
- * allows — 打开 for a built-in (it only resolves an existing page) or 运行 for a script. The top bar
- * carries the two things the page cannot do inline: 刷新 (re-read the remote `plugins.json`) and
- * 本地安装 (pick a `.json` document with the system file picker).
+ * Every installed plugin is one card: identity, description, the enable switch, and two icon
+ * actions — **open** (push [Route.PluginScreen], which renders the script's declarative UI) and
+ * **uninstall** (behind a confirmation). There is no "打开原生页" path any more and no 运行 button:
+ * a plugin is a self-describing screen, not a shortcut to a hard-coded page (rule 41).
  *
- * The five built-ins are the features that used to live as separate settings rows
- * (浏览历史 / 评论屏蔽 / 板块管理 / MCP 服务 / 帖子缓存), so this page is the only entry point left for
- * them — the rows were removed from the 论坛 section on purpose.
+ * The top bar carries the two things the page cannot do inline: 刷新 (re-read the remote
+ * `plugins.json`) and 本地安装 (pick a `.json` document with the system file picker). The second
+ * section is the remote catalogue minus what is installed.
  *
  * All chrome goes through the shared Miuix widgets ([MiuixPageScaffold], [Card], [Switch],
  * [MiuixConfirmDialog] → `MiuixStyleDialog`), so OS3 and OS4 are both correct without a style flag
@@ -91,7 +90,6 @@ fun ForumPluginPage(
     val scope = rememberCoroutineScope()
 
     var pendingUninstall by remember { mutableStateOf<PluginManifest?>(null) }
-    var logExpanded by remember { mutableStateOf(false) }
 
     // Repository fields are edited locally and only written on 保存, so a half-typed owner never
     // triggers a fetch. The key is the stored value: a save (or an external change) re-seeds them.
@@ -121,7 +119,7 @@ fun ForumPluginPage(
         }
     }
 
-    // One-shot outcome lines (install / run / save) surface as a Toast; the state keeps the logs.
+    // One-shot outcome lines (install / save) surface as a Toast; the state keeps the rest.
     LaunchedEffect(state.message) {
         state.message?.let { line ->
             Toast.makeText(context, line, Toast.LENGTH_SHORT).show()
@@ -155,7 +153,7 @@ fun ForumPluginPage(
     ) {
         item { Spacer(Modifier.size(4.dp)) }
 
-        // A failed catalogue fetch is one line, not an error screen: the built-ins still work.
+        // A failed catalogue fetch is one line, not an error screen: installed plugins still work.
         state.catalogError?.let { reason ->
             item {
                 Card(
@@ -188,88 +186,23 @@ fun ForumPluginPage(
                 )
             }
         }
-        items(items = state.cards, key = { "plugin_card_${it.manifest.id}" }) { card ->
+        items(items = state.cards, key = { "plugin_card_" + it.manifest.id }) { card ->
             PluginCard(
                 manifest = card.manifest,
                 enabled = card.enabled,
-                record = card.record,
-                running = state.runningId == card.manifest.id,
                 onEnabledChange = { enabled -> viewModel.setEnabled(card.manifest.id, enabled) },
-                onOpen = { card.manifest.builtin?.let(viewModel::openBuiltin) },
-                onRun = { viewModel.run(card.manifest) },
+                onOpen = { navigator.push(Route.PluginScreen(pluginId = card.manifest.id)) },
                 onUninstall = { pendingUninstall = card.manifest },
             )
         }
 
         if (state.available.isNotEmpty()) {
             item { SmallTitle(stringResource(R.string.plugin_section_available)) }
-            items(items = state.available, key = { "plugin_available_${it.id}" }) { manifest ->
+            items(items = state.available, key = { "plugin_available_" + it.id }) { manifest ->
                 AvailablePluginCard(
                     manifest = manifest,
                     onInstall = { viewModel.install(manifest) },
                 )
-            }
-        }
-
-        // ---- 最近日志 ---------------------------------------------------------
-        item { SmallTitle(stringResource(R.string.plugin_log_title)) }
-        item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = state.lastLogName ?: stringResource(R.string.plugin_log_title),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (state.lastLog.isEmpty()) {
-                                    stringResource(R.string.plugin_log_empty)
-                                } else {
-                                    stringResource(R.string.plugin_log_lines_format, state.lastLog.size)
-                                },
-                                fontSize = 11.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                        }
-                        if (state.lastLog.isNotEmpty()) {
-                            TextButton(
-                                text = stringResource(
-                                    if (logExpanded) R.string.plugin_log_collapse
-                                    else R.string.plugin_log_expand,
-                                ),
-                                onClick = { logExpanded = !logExpanded },
-                            )
-                        }
-                    }
-                    if (logExpanded && state.lastLog.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        // Bounded height + its own scroll: 50 lines must never push the page's
-                        // repository block off the screen.
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 320.dp)
-                                .verticalScroll(rememberScrollState()),
-                        ) {
-                            state.lastLog.forEach { line ->
-                                Text(
-                                    text = line,
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
 
@@ -333,16 +266,18 @@ fun ForumPluginPage(
     }
 }
 
-/** One installed plugin: identity, switch, last run and the action its kind allows. */
+/**
+ * One installed plugin: identity, description, the switch, and the two icon actions.
+ *
+ * The two icons are 8dp apart and each sits in a 40dp tappable box (a 24dp glyph inside it), so the
+ * touch target is comfortable without making the card taller than a settings row.
+ */
 @Composable
 private fun PluginCard(
     manifest: PluginManifest,
     enabled: Boolean,
-    record: PluginRunRecord?,
-    running: Boolean,
     onEnabledChange: (Boolean) -> Unit,
     onOpen: () -> Unit,
-    onRun: () -> Unit,
     onUninstall: () -> Unit,
 ) {
     Card(
@@ -350,7 +285,7 @@ private fun PluginCard(
             .fillMaxWidth()
             .padding(bottom = 8.dp),
     ) {
-        Column(modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+        Column(modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -363,24 +298,21 @@ private fun PluginCard(
                         )
                         Spacer(Modifier.size(6.dp))
                         Text(
-                            text = "v${manifest.version}",
+                            text = "v" + manifest.version,
                             fontSize = 11.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                     }
                     Text(
-                        text = stringResource(
-                            if (manifest.isBuiltin) R.string.plugin_builtin_label
-                            else R.string.plugin_script_label,
-                        ),
+                        text = stringResource(R.string.plugin_script_label),
                         fontSize = 11.sp,
                         color = MiuixTheme.colorScheme.primary,
                     )
                 }
                 Switch(checked = enabled, onCheckedChange = onEnabledChange)
             }
-            Spacer(Modifier.height(4.dp))
             if (manifest.description.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = manifest.description,
                     fontSize = 12.sp,
@@ -390,30 +322,36 @@ private fun PluginCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.height(2.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = lastRunLabel(record),
-                    modifier = Modifier.weight(1f),
-                    fontSize = 11.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (manifest.isBuiltin) {
-                    TextButton(text = stringResource(R.string.plugin_open_action), onClick = onOpen)
-                } else {
-                    TextButton(
-                        text = stringResource(
-                            if (running) R.string.plugin_running else R.string.plugin_run_action,
-                        ),
-                        onClick = { if (!running) onRun() },
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.align(Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // 打开：渲染插件的声明式界面
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clickable(onClick = onOpen),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInNew,
+                        contentDescription = stringResource(R.string.plugin_open_action),
                     )
                 }
-                TextButton(
-                    text = stringResource(R.string.plugin_uninstall_action),
-                    onClick = onUninstall,
-                )
+                Spacer(Modifier.width(8.dp))
+                // 卸载：先二次确认
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clickable(onClick = onUninstall),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Delete,
+                        contentDescription = stringResource(R.string.plugin_uninstall_action),
+                    )
+                }
             }
         }
     }
@@ -442,7 +380,7 @@ private fun AvailablePluginCard(manifest: PluginManifest, onInstall: () -> Unit)
                     )
                     Spacer(Modifier.size(6.dp))
                     Text(
-                        text = "v${manifest.version}",
+                        text = "v" + manifest.version,
                         fontSize = 11.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
@@ -457,31 +395,9 @@ private fun AvailablePluginCard(manifest: PluginManifest, onInstall: () -> Unit)
                     )
                 }
             }
-            TextButton(
-                text = stringResource(R.string.plugin_install_action),
-                onClick = onInstall,
-            )
+            Button(onClick = onInstall) {
+                Text(text = stringResource(R.string.plugin_install_action))
+            }
         }
-    }
-}
-
-/**
- * "上次运行 …" line for a card.
- *
- * The time is the platform's own relative formatter (like 浏览历史), so the wording follows the
- * system locale instead of growing another translated label set.
- */
-@Composable
-private fun lastRunLabel(record: PluginRunRecord?): String {
-    if (record == null || record.at <= 0L) return stringResource(R.string.plugin_never_run)
-    val whenLabel = DateUtils.getRelativeTimeSpanString(
-        record.at,
-        System.currentTimeMillis(),
-        DateUtils.MINUTE_IN_MILLIS,
-    ).toString()
-    return if (record.ok) {
-        stringResource(R.string.plugin_last_run_ok_format, whenLabel)
-    } else {
-        stringResource(R.string.plugin_last_run_failed_format, whenLabel, record.message)
     }
 }

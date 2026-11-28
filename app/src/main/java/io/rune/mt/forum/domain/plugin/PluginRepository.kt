@@ -9,22 +9,21 @@ import kotlinx.coroutines.flow.StateFlow
  *
  * Three things live behind it, and they are deliberately separate:
  *
- *  - **the catalogue** ([availableManifests]): the built-in five plus whatever the remote
- *    `plugins.json` currently lists. A failed fetch is not an error state for the screen — the
- *    built-ins are always there, the reason is reported through [catalogError] and shown as a
- *    single line;
+ *  - **the catalogue** ([availableManifests]): whatever the remote `plugins.json` currently
+ *    lists. A failed fetch is not an error state for the screen — the installed plugins stay
+ *    usable, the reason is reported through [catalogError] and shown as a single line;
  *  - **the install state** ([installedPlugins]): a DataStore document that stores the whole
  *    manifest, so an installed plugin never depends on the remote list being reachable again;
- *  - **execution** ([run]): built-ins only resolve a page id (the pages already exist), scripts go
- *    through the Lua host in `data/plugin`.
+ *  - **execution** ([run]): Lua scripts go through the Lua host in `data/plugin`; their declarative
+ *    screens render through [io.rune.mt.forum.ui.page.plugin].
  *
  * Nothing here throws to the UI: [run] reports a failure as a [PluginRunResult], and the store
- * methods are best-effort in the sense that a broken document degrades to "the built-ins", never
+ * methods are best-effort in the sense that a broken document degrades to "no plugins", never
  * to a crashing screen (the same tolerance rule as the draft / filter stores).
  */
 interface PluginRepository {
 
-    /** Installed plugins, in install order; the five built-ins first on a fresh install. */
+    /** Installed plugins, in install order. */
     val installedPlugins: Flow<List<InstalledPlugin>>
 
     /** Where the remote `plugins.json` is read from (owner / repo / branch). */
@@ -37,10 +36,10 @@ interface PluginRepository {
     val runRecords: Flow<Map<String, PluginRunRecord>>
 
     /**
-     * The remote catalogue merged with the built-ins, deduplicated by id.
+     * The remote catalogue, deduplicated by id.
      *
-     * A failed fetch (offline, 404, bad JSON, the 15 s cap) returns the built-ins only and publishes
-     * the reason on [catalogError]; it never propagates an exception.
+     * A failed fetch (offline, 404, bad JSON, the 15 s cap) returns an empty list and publishes the
+     * reason on [catalogError]; it never propagates an exception.
      */
     suspend fun availableManifests(): List<PluginManifest>
 
@@ -48,18 +47,10 @@ interface PluginRepository {
     suspend fun installed(): List<InstalledPlugin>
 
     /**
-     * Seeds the built-in five on first use.
-     *
-     * The install document's absence means "never seeded", which is what makes uninstalling a
-     * built-in stick: once the document exists its content is the truth.
-     */
-    suspend fun ensureSeeded()
-
-    /**
      * Installs [manifest], replacing an installed copy with the same id.
      *
-     * @throws IllegalArgumentException when the manifest is unusable (blank/unsafe id, no built-in
-     *   page and no script, or a script above [PluginManifest.MAX_SCRIPT_LENGTH]).
+     * @throws IllegalArgumentException when the manifest is unusable (blank/unsafe id, no script,
+     *   or a script above [PluginManifest.MAX_SCRIPT_LENGTH]).
      */
     suspend fun install(manifest: PluginManifest)
 
@@ -70,11 +61,11 @@ interface PluginRepository {
     suspend fun setEnabled(id: String, enabled: Boolean)
 
     /**
-     * Runs one plugin.
+     * Runs one plugin's legacy `onRun` hook.
      *
-     * Built-ins resolve to their page id (the page itself opens through
-     * [io.rune.mt.forum.data.plugin.PluginUiBridge]); scripts execute in the Lua host. Every
-     * outcome — including a script error — is a result, never an exception.
+     * UI plugins are opened through [io.rune.mt.forum.ui.navigation.Route.PluginScreen] instead;
+     * this stays for background scripts. Every outcome — including a script error — is a result,
+     * never an exception.
      */
     suspend fun run(id: String): PluginRunResult
 

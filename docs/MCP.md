@@ -5,7 +5,8 @@ App 内跑一个只绑定回环地址的 **MCP（Model Context Protocol）服务
 里已有的「版块 / 主题列表 / 帖子楼层 / 搜索」暴露给本机的 AI 客户端。它是只读的：
 **没有发帖、没有私信、没有登录、没有收藏/签到/改设置**。
 
-开关在 **设置 → MCP 服务**：开关、端口（默认 `8765`）、完整端点 URL（带复制）、
+开关页是 `Route.Mcp`（**本轮插件改造后入口暂时下线，下一步迁回**；页面与开关本身不变）：
+开关、端口（默认 `8765`）、完整端点 URL（带复制）、
 以及当前暴露的工具清单都在那一页；开关与端口写进既有的 app-settings DataStore
 （`mcp_server_enabled` / `mcp_server_port`），不是第二套存储。开关打开后
 `App.onCreate` 里启动的 `McpServerController` 会从设置流里对账，改端口即时重绑，无需重启 App。
@@ -215,8 +216,8 @@ App 内跑一个只绑定回环地址的 **MCP（Model Context Protocol）服务
 - `McpSettingsStoreTest`（6 例）：默认关 + 8765；开关/端口跨仓库实例持久化；
   关闭持久化；特权端口与越界端口的规范化。
 - `McpSettingsPageTest`（5 例，Robolectric）：设置页渲染端点/开关/工具清单/安全说明；
-  打开开关写入设置；改端口写入设置；运行/停止状态文案；设置页入口的源码契约
-  （`Route.Mcp` + `mcp_server_title`）。
+  打开开关写入设置；改端口写入设置；运行/停止状态文案；以及「插件中心不再有 MCP 假内置卡片」
+  的源码契约（`BuiltinPlugins.kt` 已删除、`pluginBuiltinRoute` 已删除、`Route.Mcp` 保留）。
 
 ## 已知边界
 

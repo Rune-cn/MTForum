@@ -152,18 +152,31 @@ sealed interface Route : NavKey {
     /**
      * 设置 → 插件: the plugin centre.
      *
-     * Every plugin is a card here — the five built-ins (浏览历史 / 评论屏蔽 / 板块管理 / MCP 服务 /
-     * 帖子缓存) plus whatever the remote catalogue offers and the user installed. The routes those
-     * built-ins open stay exactly where they were; this page only becomes their entry point.
+     * Every installed script plugin is a card here; a card opens [PluginScreen], which renders the
+     * declarative UI the plugin returns from `screen(ctx)`. The old native pages
+     * (浏览历史 / 评论屏蔽 / 板块管理 / MCP 服务 / 帖子缓存) keep their routes for now but are no longer
+     * reached from here.
      */
     @Serializable
     data object Plugins : Route
 
     /**
+     * One script plugin's declarative screen (`screen(ctx)` → [io.rune.mt.forum.domain.plugui.ScreenSpec]).
+     *
+     * Repeatable: opening the same plugin twice gets a fresh [instanceId] so NavDisplay's content
+     * keys stay unique (rule 40).
+     */
+    @Serializable
+    data class PluginScreen(
+        val pluginId: String,
+        override val instanceId: Long = 0L,
+    ) : Route, RepeatableRoute
+
+    /**
      * 帖子缓存: the device-local copy of opened threads — switch, usage readout and 清空.
      *
-     * Reachable from the 插件 card (built-in `cache`); it is a page of its own because it has state
-     * (the switch) and a destructive action, which do not belong on a card row.
+     * Kept for the next migration step; it is no longer opened from the plugin centre (the
+     * `thread-cache` script plugin owns that screen now).
      */
     @Serializable
     data object ThreadCache : Route
@@ -213,6 +226,7 @@ fun Route.withNavigationInstance(instance: Long): Route = when (this) {
     is Route.ForumSearch -> copy(instanceId = instance)
     is Route.UserProfile -> copy(instanceId = instance)
     is Route.PrivateConversation -> copy(instanceId = instance)
+    is Route.PluginScreen -> copy(instanceId = instance)
     else -> this
 }
 
@@ -237,23 +251,7 @@ fun NavKey.isSameDestinationAs(other: NavKey?): Boolean {
         is Route.ForumSearch -> other is Route.ForumSearch && other.keyword == keyword
         is Route.UserProfile -> other is Route.UserProfile && other.uid == uid
         is Route.PrivateConversation -> other is Route.PrivateConversation && other.uid == uid
+        is Route.PluginScreen -> other is Route.PluginScreen && other.pluginId == pluginId
         else -> this == other
     }
-}
-
-/**
- * The page a built-in plugin id resolves to, or `null` for an unknown id.
- *
- * Both entry points — the 插件 page's 打开 button **and** a script's `ctx.ui.open(id)` — resolve
- * through this one function, so a built-in can never be reachable from one path and not the other.
- * The ids are the `builtin` values declared in `data/plugin/BuiltinPlugins.kt`; that catalogue is
- * the single source of which ids exist, this is only the id → route mapping.
- */
-fun pluginBuiltinRoute(builtinId: String): Route? = when (builtinId.trim().lowercase()) {
-    "history" -> Route.ThreadHistory
-    "filter" -> Route.CommentFilter
-    "board" -> Route.BoardSettings
-    "mcp" -> Route.Mcp
-    "cache" -> Route.ThreadCache
-    else -> null
 }

@@ -45,8 +45,8 @@ import timber.log.Timber
  *    card still explains itself after a restart.
  *
  * A document that does not decode degrades instead of throwing: the installed list falls back to
- * the five built-ins, the config to the project default, the runtime records to empty. Installing
- * is the only path that **rejects** a manifest, and it does so before writing.
+ * empty, the config to the project default, the runtime records to empty. Installing is the only
+ * path that **rejects** a manifest, and it does so before writing.
  */
 class PluginRepositoryImpl(
     private val dataStore: DataStore<Preferences>,
@@ -83,27 +83,11 @@ class PluginRepositoryImpl(
         val config = repositoryConfig.first().normalized()
         val (remote, error) = fetchRemote(config)
         _catalogError.value = error
-        // Built-ins always win the id: a remote document cannot redefine 浏览历史's page or
-        // replace an app screen with a script of the same name.
-        val merged = linkedMapOf<String, PluginManifest>()
-        BuiltinPlugins.all.forEach { merged[it.id] = it }
-        remote.forEach { manifest ->
-            if (manifest.hasUsableId && merged[manifest.id] == null) merged[manifest.id] = manifest
-        }
-        return merged.values.toList()
+        return remote
     }
 
     override suspend fun installed(): List<InstalledPlugin> =
         installedPlugins.first().filter { it.manifest.hasUsableId }
-
-    override suspend fun ensureSeeded() = withContext(Dispatchers.IO) {
-        dataStore.edit { prefs ->
-            if (prefs[KEY_INSTALLED].isNullOrBlank()) {
-                prefs[KEY_INSTALLED] = json.encodeToString(INSTALLED_SERIALIZER, builtinInstalls())
-            }
-        }
-        Unit
-    }
 
     override suspend fun install(manifest: PluginManifest) = withContext(Dispatchers.IO) {
         val clean = validateForInstall(manifest)
@@ -111,7 +95,7 @@ class PluginRepositoryImpl(
             val entry = InstalledPlugin(
                 manifest = clean,
                 // Reinstalling keeps the user's switch where it was; a fresh install follows the
-                // manifest's own default (scripts ship off, built-ins on).
+                // manifest's own default.
                 enabled = current[clean.id]?.enabled ?: clean.enabledByDefault,
             )
             current.filterKeys { it != clean.id } + (clean.id to entry)
@@ -144,12 +128,10 @@ class PluginRepositoryImpl(
         val plugin = installedPlugins.first().firstOrNull { it.manifest.id == id }
             ?: return@withContext PluginRunResult(ok = false, message = "插件未安装")
         val manifest = plugin.manifest
-        val result = when {
-            // A built-in has no script: "running" it means resolving its page, which the UI does
-            // through PluginUiBridge. Reporting success here keeps the card's message honest.
-            manifest.isBuiltin -> PluginRunResult(ok = true, message = "已打开内置页面")
-            !manifest.hasScript -> PluginRunResult(ok = false, message = "这个插件没有脚本")
-            else -> try {
+        val result = if (!manifest.hasScript) {
+            PluginRunResult(ok = false, message = "这个插件没有脚本")
+        } else {
+            try {
                 runner.run(manifest)
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -202,9 +184,8 @@ class PluginRepositoryImpl(
         }
 
     override suspend fun runEnabledOnAppStart() = withContext(Dispatchers.IO) {
-        ensureSeeded()
         val scripts = installedPlugins.first()
-            .filter { it.enabled && it.manifest.hasScript && !it.manifest.isBuiltin }
+            .filter { it.enabled && it.manifest.hasScript }
         if (scripts.isEmpty()) return@withContext
         scripts.forEach { plugin ->
             try {
@@ -294,7 +275,7 @@ class PluginRepositoryImpl(
         return manifests.asSequence()
             .filter { it.hasUsableId }
             .filter { it.name.isNotBlank() }
-            .filter { it.isBuiltin || it.hasScript }
+            .filter { it.hasScript }
             .filter { (it.script?.length ?: 0) <= PluginManifest.MAX_SCRIPT_LENGTH }
             .filter { seen.add(it.id) }
             .take(MAX_CATALOG_PLUGINS)
@@ -332,46 +313,31 @@ class PluginRepositoryImpl(
             id = manifest.id.trim(),
             name = manifest.name.trim(),
             version = manifest.version.trim().ifBlank { "1.0.0" },
-            builtin = manifest.builtin?.trim()?.takeIf { it.isNotEmpty() },
             script = manifest.script?.takeIf { it.isNotBlank() },
         )
         require(clean.hasUsableId) { "插件 id 不可用（不能为空、不能含空格或斜杠、最多 64 字符）" }
         require(clean.name.isNotEmpty()) { "插件名称不能为空" }
-        clean.builtin?.let { page ->
-            require(BuiltinPlugins.isPageId(page)) { "未知的内置页面：$page" }
-        }
-        require(clean.isBuiltin || clean.hasScript) { "插件既没有内置页面也没有脚本" }
+        require(clean.hasScript) { "插件没有脚本" }
         require((clean.script?.length ?: 0) <= PluginManifest.MAX_SCRIPT_LENGTH) {
             "脚本超过 ${PluginManifest.MAX_SCRIPT_LENGTH} 字符"
         }
         return clean
     }
 
-    private fun builtinInstalls(): Map<String, InstalledPlugin> {
-        val installs = linkedMapOf<String, InstalledPlugin>()
-        BuiltinPlugins.all.forEach { manifest ->
-            installs[manifest.id] = InstalledPlugin(manifest = manifest, enabled = manifest.enabledByDefault)
-        }
-        return installs
-    }
-
-    /**
-     * A missing document means "never seeded", which is what makes uninstalling a built-in stick:
-     * once the document exists its content — including an empty list — is the truth.
-     */
+    /** A missing document means "no plugins installed"; its content is the whole truth. */
     private fun decodeInstalled(raw: String?): Map<String, InstalledPlugin> {
-        if (raw.isNullOrBlank()) return builtinInstalls()
+        if (raw.isNullOrBlank()) return emptyMap()
         val decoded = runCatching { json.decodeFromString(INSTALLED_SERIALIZER, raw) }
-            .onFailure { Timber.tag(TAG).w(it, "installed plugins unreadable; showing built-ins") }
+            .onFailure { Timber.tag(TAG).w(it, "installed plugins unreadable; treating as empty") }
             .getOrNull()
-            ?: return builtinInstalls()
+            ?: return emptyMap()
         val sanitised = linkedMapOf<String, InstalledPlugin>()
         decoded.forEach { (key, plugin) ->
             // The map key is the authority; a hand-edited document whose key disagrees with the
             // manifest is dropped rather than rendered under the wrong identity.
             if (key != plugin.manifest.id) return@forEach
             if (!plugin.manifest.hasUsableId) return@forEach
-            if (!plugin.manifest.isBuiltin && !plugin.manifest.hasScript) return@forEach
+            if (!plugin.manifest.hasScript) return@forEach
             sanitised[key] = plugin
         }
         return sanitised

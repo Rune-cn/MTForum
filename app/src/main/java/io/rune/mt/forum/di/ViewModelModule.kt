@@ -17,6 +17,7 @@ import io.rune.mt.forum.ui.page.forum.ForumViewModel
 import io.rune.mt.forum.ui.page.forum.NewThreadViewModel
 import io.rune.mt.forum.ui.page.login.LoginViewModel
 import io.rune.mt.forum.ui.page.miuix.settings.ForumPluginViewModel
+import io.rune.mt.forum.ui.page.plugin.PluginScreenViewModel
 import io.rune.mt.forum.ui.page.main.settings.AccountViewModel
 import io.rune.mt.forum.ui.page.main.settings.SettingsSharedViewModel
 import io.rune.mt.forum.ui.page.main.settings.home.HomePageViewModel
@@ -51,4 +52,5 @@ val viewModelModule = module {
     viewModelOf(::LoginViewModel)
     viewModelOf(::AccountViewModel)
     viewModelOf(::ForumPluginViewModel)
+    viewModelOf(::PluginScreenViewModel)
 }

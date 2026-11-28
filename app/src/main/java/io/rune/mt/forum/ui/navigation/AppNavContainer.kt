@@ -14,7 +14,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.rune.mt.forum.data.plugin.PluginUiBridge
 import io.rune.mt.forum.domain.settings.model.preferences.PredictiveBackAnimation
 import io.rune.mt.forum.domain.settings.model.preferences.ThemeState
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +40,7 @@ import io.rune.mt.forum.R
 import io.rune.mt.forum.ui.page.miuix.settings.ForumBoardSettingsPage
 import io.rune.mt.forum.ui.page.miuix.settings.ForumCommentFilterPage
 import io.rune.mt.forum.ui.page.miuix.settings.ForumPluginPage
+import io.rune.mt.forum.ui.page.plugin.PluginScreenPage
 import io.rune.mt.forum.ui.page.miuix.settings.preferred.about.MiuixAboutPage
 import io.rune.mt.forum.ui.page.miuix.settings.preferred.mcp.MiuixMcpSettingsPage
 import io.rune.mt.forum.ui.page.miuix.settings.preferred.theme.MiuixThemeSettingsPage
@@ -76,18 +76,6 @@ fun AppNavContainer(
         Navigator(backStack).apply { dropDuplicateDestinations() }
     }
     val onBack = remember(navigator) { { navigator.pop() } }
-
-    // Plugin pages: the 插件 page's 打开 button and a script's `ctx.ui.open(id)` both publish a
-    // built-in page id on the same bridge, and this is the only place that turns one into a route
-    // (`pluginBuiltinRoute`). Plugins never hold a Navigator — the nav host owns it.
-    val pluginUiBridge: PluginUiBridge = koinInject()
-    LaunchedEffect(pluginUiBridge) {
-        pluginUiBridge.requests.collect { builtinId ->
-            val route = pluginBuiltinRoute(builtinId) ?: return@collect
-            Timber.tag("PluginUi").i("open builtin=%s route=%s", builtinId, route)
-            navigator.push(route)
-        }
-    }
 
     // A link is a one-shot jump: navigate, then clear the flow so nothing replays it on the next
     // recomposition. The Activity only publishes a route on cold start or a new VIEW intent.
@@ -289,6 +277,13 @@ fun AppNavContainer(
             }
             entry<Route.Plugins>(swipeDismiss = swipeBackDirection) {
                 ForumPluginPage(
+                    enableBlur = useBlur,
+                    outerPadding = PaddingValues(),
+                )
+            }
+            entry<Route.PluginScreen>(swipeDismiss = swipeBackDirection) { arg ->
+                PluginScreenPage(
+                    pluginId = arg.pluginId,
                     enableBlur = useBlur,
                     outerPadding = PaddingValues(),
                 )

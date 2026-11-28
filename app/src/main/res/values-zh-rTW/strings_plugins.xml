@@ -35,6 +35,9 @@
     <string name="plugin_catalog_error_format">遠端清單無法使用：%1$s</string>
     <string name="plugin_empty">還沒有安裝外掛</string>
 
+    <string name="plugin_screen_error_title">外掛執行失敗</string>
+    <string name="plugin_screen_confirm_title">確認操作</string>
+
     <string name="thread_cache_title">帖子快取</string>
     <string name="thread_cache_switch_title">啟用帖子快取</string>
     <string name="thread_cache_switch_desc">帖子載入成功後把正文與樓層存到本機（最多 200 條）</string>

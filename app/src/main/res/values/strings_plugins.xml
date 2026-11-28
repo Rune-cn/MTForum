@@ -42,6 +42,9 @@
     <string name="plugin_catalog_error_format">Remote list unavailable: %1$s</string>
     <string name="plugin_empty">No plugins installed</string>
 
+    <string name="plugin_screen_error_title">Plugin failed</string>
+    <string name="plugin_screen_confirm_title">Confirm</string>
+
     <string name="thread_cache_title">Thread cache</string>
     <string name="thread_cache_switch_title">Cache threads</string>
     <string name="thread_cache_switch_desc">Save the text and floors of every thread you open on this device (max 200 threads)</string>

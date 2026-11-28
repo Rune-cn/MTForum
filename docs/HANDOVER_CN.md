@@ -1,7 +1,7 @@
 # 交接文档
 
 > MT论坛 客户端 · 包名 `io.rune.mt.forum` · 仓库 https://github.com/Rune-cn/MTForum
-> 最后更新 2026-11-27 · 约 209 个 Kotlin 文件 / 18k 行 · 43 个测试 suite / 235 个用例
+> 最后更新 2026-11-29 · 插件升级为 Lua 声明式 UI（§37）
 
 本文件是接手这个项目的第一入口。读完这一份就能动工；
 需要站点细节时再看 [REVERSE_SPEC.md](REVERSE_SPEC.md)，需要找文件时看 [ARCHITECTURE.md](ARCHITECTURE.md)。
@@ -3038,3 +3038,82 @@ python tools/render_app_icon.py  → foreground safe-zone reach 30.60dp (< 33dp)
 - `MiuixStyleGuardTest` / `MainThreadSafetyTest` 对新增文件的静态契约（新增文件只用了已封装的
   `MiuixStyleDialog`/`MiuixConfirmDialog`，没有直接 import `Glass*`/`Window*`）；
 - 真机上 10s 上限对「纯 Lua 死循环」无效（36.3 末条）。
+- 「脚本 + 清单分离」的包格式：本轮的 `manifest.json` 用 `script: "plugin.lua"` 指向同目录脚本，
+  但 App 的「本地安装」仍只读**单个 JSON**（`script` 必须是 Lua 源码）。若直接导入 `plugin-packages/`
+  下的清单需先把脚本内联；目录安装器是后续工作。
+
+---
+
+## 37. 插件升级为「真插件」：Lua 声明式界面 + 宿主数据 API（2026-11-29）
+
+### 37.1 为什么
+
+§36 的「插件」其实是**假插件**：五个内置卡片只是把原设置页入口换个名字，`builtin` 字段指向
+既有的原生 `Route`，逻辑一行没搬。本轮改成**真插件**：插件用 Lua 自己描述界面，宿主只负责
+渲染 + 提供数据 API。先做三个功能：浏览历史、评论屏蔽、帖子缓存。
+
+### 37.2 声明式 UI（`domain/plugui/ScreenSpec.kt` + `ui/page/plugin/`）
+
+- `ScreenSpec{title, sections}`（`@Serializable`）；`Section` 是 sealed，用 `kind` 判别：
+  `text(text)` / `note(text)` / `list(rows)` / `form(fields)` / `actions(buttons)`。
+- `Row{id,title,subtitle?,toggle?,actionId?,destructive}`；`toggle` 既可直接 boolean，也可
+  `{key,value}`（`RowToggle` 的 `With` 自定义序列化）。
+- `Field{key,label,value="",kind=TEXT|SWITCH,placeholder?}`；`Button{id,label,destructive,primary}`。
+- 插件返回 Lua table → `PluginRunner.luaToJson`（表转 JSON：纯正整数键=数组、空表=空数组）→
+  `Json.decodeFromString(ScreenSpec)`。坏表/缺 hook/超时都变成 `PluginScreenResult(ok=false, message)`。
+- `Route.PluginScreen(pluginId)`（`RepeatableRoute`）→ `PluginScreenPage` + `PluginScreenViewModel`：
+  加载已安装 manifest → 调 Lua `screen(ctx)` → 渲染；交互调 `action(ctx,id,data)` → **重新**
+  `screen(ctx)` 刷新。列表行用 `miuixGroupedItems` 分组卡片；空/错误分开（「插件运行失败」+ 原因 +
+  重试）；长列表由 `MiuixPageScaffold` 自带滚动条。
+- 行内开关统一 `action(ctx,"toggle",{rowId,key,value})`；按钮把已填表单字段一起作为 `data`。
+
+### 37.3 宿主数据 API（`domain/plugui/PluginUiApi.kt` + `data/plugin/PluginUiApiImpl.kt`）
+
+全部 `suspend`，Lua 侧用 `runBlocking(Dispatchers.IO)` 桥接；**不新增存储/网络**：
+
+| 命名空间 | 方法 | 数据来源 |
+|---|---|---|
+| `ctx.api.history` | `list / remove / clear` | `ForumThreadHistoryRepository`（`list` 额外给 `visitedAtText`） |
+| `ctx.api.filter` | `list / settings / add / setEnabled / remove / setMaster / setFilterOp` | `CommentFilterRepository` |
+| `ctx.api.cache` | `stats / clear / setEnabled` | `ForumThreadCacheRepository` |
+
+`CommentFilterRepository` 原本没有「单条启停」——本轮给它加了**带默认实现**的
+`setRuleEnabled(id, enabled)`（默认 no-op，生产实现整份 JSON 原子写），这样既有 fake 不用改。
+`ctx.nav.openThread(tid,title)` / `ctx.confirm(message)->bool` 走 `PluginUiBridge`：
+`PluginNavigation` flow + `PluginConfirmRequest`（`CompletableDeferred`），`PluginScreenPage` 订阅，
+前者 `navigator.push(Route.ForumThread)`，后者弹 `MiuixConfirmDialog` 并把答案回灌 Lua。
+**已知限制**：确认框会阻塞 Lua 线程，若用户超过 10s 才点，脚本按超时结束。
+
+### 37.4 删除假插件
+
+- 删除 `data/plugin/BuiltinPlugins.kt` 与 `ui/navigation/Routes.kt` 的 `pluginBuiltinRoute()`；
+  `PluginManifest` 去掉 `builtin/isBuiltin`（新增 `versionCode`）；`PluginRepository` 去掉
+  `ensureSeeded()`，`availableManifests()` 只返回远程清单，`decodeInstalled` 缺失即空。
+- 插件卡片：**开关 + 打开 icon（`OpenInNew`）+ 卸载 icon（`Delete`）**，两个 icon 间 8dp、
+  各 40dp 点击区；删掉「打开原生页」和「运行」按钮。
+- 旧原生 Route（`ThreadHistory / CommentFilter / BoardSettings / Mcp / ThreadCache`）保留但**不再从
+  设置页 / 插件卡片进入**；下一步再迁板块管理与 MCP。设置页「论坛」分组仍只有 收藏 / 草稿。
+
+### 37.5 三个真插件包（仓库外 `/root/workspace/plugin-packages/`）
+
+每个目录含 `manifest.json`（`schemaVersion:1`，`script:"plugin.lua"`，`enabledByDefault:false`）+
+`plugin.lua` + `README.md`：
+
+- `thread-history`：历史列表 → `open` → `ctx.nav.openThread`；清空（destructive + `ctx.confirm`）。
+- `comment-filter`：总开关 / 也过滤楼主 / 规则列表（开关 + 点击删除）；表单新增（pattern+type）。
+- `thread-cache`：占用文本 + 缓存开关 + 清空。
+
+### 37.6 验证与未验证
+
+本轮**没有跑 Gradle**（构建交给 CI）。需 CI / 真机确认：
+
+- Kotlin 编译：新增 `domain/plugui`、`ui/page/plugin`、`data/plugin/PluginUiApiImpl`；`PluginRunner`
+  大改（`screen/action` + `api/nav/confirm` + `luaToJson`）；`Route.PluginScreen` / `AppNavContainer`
+  注册；DI（`PluginUiApi`、`PluginScreenViewModel`）。
+- `@Serializable` sealed `Section` + `@JsonClassDiscriminator("kind")` 在 D8/R8 下正常；
+  `RowToggle` 的 `boolean | {key,value}` 双形态解码。
+- 字符串：新增 `plugin_screen_error_title` / `plugin_screen_confirm_title` 三语（值见交付报告）。
+- `MiuixStyleGuardTest` / `MainThreadSafetyTest`：新文件只用已封装 `MiuixConfirmDialog`，未直接
+  import `Glass*`/`Window*`；阻塞读写都包了 `withTimeout+Dispatchers.IO`。
+- 包格式：见 §36 末尾新增的说明（清单 `script` 是文件名，App 现仅支持单 JSON 内联脚本）。
+- 真机未验证：Lua 渲染观感、`ctx.confirm` 阻塞超时、10s 上限对纯 Lua 死循环无效。

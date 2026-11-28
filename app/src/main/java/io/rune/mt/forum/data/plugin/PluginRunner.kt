@@ -13,6 +13,12 @@ import io.rune.mt.forum.domain.forum.model.ForumSignInOutcome
 import io.rune.mt.forum.domain.forum.repository.ForumRepository
 import io.rune.mt.forum.domain.plugin.PluginManifest
 import io.rune.mt.forum.domain.plugin.PluginRunResult
+import io.rune.mt.forum.domain.plugui.PluginCacheStats
+import io.rune.mt.forum.domain.plugui.PluginFilterItem
+import io.rune.mt.forum.domain.plugui.PluginHistoryItem
+import io.rune.mt.forum.domain.plugui.PluginScreenResult
+import io.rune.mt.forum.domain.plugui.PluginUiApi
+import io.rune.mt.forum.domain.plugui.ScreenSpec
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +26,14 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.luaj.vm2.Globals
 import org.luaj.vm2.LuaTable
 import org.luaj.vm2.LuaValue
@@ -33,23 +47,32 @@ import timber.log.Timber
  *
  * ## What a script sees
  *
- * Exactly one global table, `ctx`, with six namespaces ([createContext]):
+ * Exactly one global table, `ctx`, whose namespaces are the app's existing capabilities:
  *
  * ```lua
- * function onAppStart(ctx)      -- optional; runs ~2 s after the session restore
+ * function onAppStart(ctx) end      -- optional; runs ~2 s after the session restore
+ * function onRun(ctx) end           -- optional; legacy background hook
+ *
+ * function screen(ctx)              -- REQUIRED for a UI plugin: returns a ScreenSpec table
+ *   return { title = "…", sections = { … } }
  * end
  *
- * function onRun(ctx)           -- optional; runs from the card's 运行 button
- *   ctx.log("hello")
- *   ctx.toast("hello")
- *   ctx.storage.set("last", "2026-11-29") -- per-plugin key/value (strings only)
- *   local signed = ctx.forum.signIn()      -- { ok = bool, message = string }
- *   local logged = ctx.forum.isLoggedIn()  -- boolean
+ * function action(ctx, id, data)    -- optional: invoked when the user taps a row / button
+ *   -- data = { rowId = "…", key = "…", value = true|"…", <form fields…> }
+ * end
+ *
+ * function onRun(ctx)
+ *   ctx.log("hello"); ctx.toast("hello")
+ *   ctx.storage.set("last", "2026-11-29")     -- per-plugin key/value (strings only)
+ *   local signed = ctx.forum.signIn()         -- { ok, message }
  *   local up = ctx.imageHost.uploadBase64(base64, "a.png")
- *                                          -- { ok, bbcode, message, url }
- *   local page = ctx.http.get("forum.php") -- { ok, code, body }
+ *   local page = ctx.http.get("forum.php")    -- { ok, code, body }
  *   local posted = ctx.http.postForm("plugin.php?id=x", { a = "1" })
- *   ctx.ui.open("history")                 -- history/filter/board/mcp/cache
+ *   ctx.api.history.list()                    -- { {tid,title,forum,visitedAt,visitedAtText}, … }
+ *   ctx.api.filter.add("广告", "keyword")      -- { ok, error? }
+ *   ctx.api.cache.stats()                     -- { count, bytes, enabled }
+ *   ctx.nav.openThread(tid, title)            -- open a thread page
+ *   local yes = ctx.confirm("确定清空？")        -- blocks until the user answers
  * end
  * ```
  *
@@ -62,11 +85,11 @@ import timber.log.Timber
  *
  * ## Threading and failure policy
  *
- * The whole script runs on [Dispatchers.IO] inside `withTimeout(10 s)`, and every host call bridges
+ * Every script runs on [Dispatchers.IO] inside `withTimeout(10 s)`, and every host call bridges
  * back to a `suspend` API with [runBlocking] — the Lua VM is synchronous, so there is no other way
  * to keep the same API on both sides. Nothing a plugin does may crash the app: a syntax error, a
- * runtime error, a timeout or a failed request all come back as a [PluginRunResult] with the reason
- * and whatever the script logged before it stopped.
+ * runtime error, a timeout, a malformed `screen()` table or a failed request all come back as a
+ * result with the reason and whatever the script logged before it stopped.
  *
  * **Known limit:** LuaJ has no instruction-count hook we can use on Android, so the 10 s cap is
  * checked at suspension points. A script stuck in a pure-Lua `while true do end` keeps its IO
@@ -79,6 +102,10 @@ class PluginRunner(
     private val imageHost: ImageHostGateway,
     private val storage: PluginScriptStorage,
     private val uiBridge: PluginUiBridge,
+    /** The host data API a plugin reaches through `ctx.api`. */
+    private val uiApi: PluginUiApi,
+    /** Used only to decode `screen(ctx)`'s table into [ScreenSpec]. */
+    private val json: Json,
     context: Context,
 ) {
 
@@ -86,17 +113,96 @@ class PluginRunner(
     private val uploadDir = File(appContext.cacheDir, UPLOAD_DIR)
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** Runs the `onRun` hook (or the chunk itself when there is none). */
-    suspend fun run(manifest: PluginManifest): PluginRunResult = execute(manifest, ENTRY_RUN)
+    /** Runs the legacy `onRun` hook (or the chunk itself when there is none). */
+    suspend fun run(manifest: PluginManifest): PluginRunResult = runScript(
+        manifest = manifest,
+        onTimeout = { log -> PluginRunResult(ok = false, message = "脚本执行超过 10 秒，已中止", log = log) },
+        onFailure = { error, log -> PluginRunResult(ok = false, message = firstLine(error), log = log) },
+    ) { globals, ctx, log ->
+        val hook = globals.get(ENTRY_RUN)
+        if (!hook.isfunction()) {
+            PluginRunResult(ok = true, message = "脚本已执行（未定义 onRun）", log = log.snapshot())
+        } else {
+            hook.call(ctx)
+            PluginRunResult(ok = true, message = "运行完成", log = log.snapshot())
+        }
+    }
 
     /** Runs the optional `onAppStart` hook; a plugin without one is simply skipped. */
-    suspend fun runOnAppStart(manifest: PluginManifest): PluginRunResult =
-        execute(manifest, ENTRY_APP_START)
+    suspend fun runOnAppStart(manifest: PluginManifest): PluginRunResult = runScript(
+        manifest = manifest,
+        onTimeout = { log -> PluginRunResult(ok = false, message = "脚本执行超过 10 秒，已中止", log = log) },
+        onFailure = { error, log -> PluginRunResult(ok = false, message = firstLine(error), log = log) },
+    ) { globals, ctx, log ->
+        val hook = globals.get(ENTRY_APP_START)
+        if (!hook.isfunction()) {
+            PluginRunResult(ok = true, message = "未定义 onAppStart", log = log.snapshot())
+        } else {
+            hook.call(ctx)
+            PluginRunResult(ok = true, message = "onAppStart 已执行", log = log.snapshot())
+        }
+    }
 
-    private suspend fun execute(manifest: PluginManifest, entry: String): PluginRunResult {
-        val script = manifest.script?.takeIf { it.isNotBlank() }
-            ?: return PluginRunResult(ok = false, message = "这个插件没有脚本")
+    /**
+     * Calls the plugin's `screen(ctx)` and decodes the returned table.
+     *
+     * A missing hook, an invalid table or a thrown error becomes a [PluginScreenResult] with
+     * `ok = false` and a user-facing reason — the page shows "插件运行失败" plus that reason and
+     * never crashes.
+     */
+    suspend fun renderScreen(manifest: PluginManifest): PluginScreenResult = runScript(
+        manifest = manifest,
+        onTimeout = { PluginScreenResult(ok = false, message = "脚本执行超过 10 秒，已中止") },
+        onFailure = { error, _ -> PluginScreenResult(ok = false, message = firstLine(error)) },
+    ) { globals, ctx, _ ->
+        val hook = globals.get(ENTRY_SCREEN)
+        if (!hook.isfunction()) {
+            PluginScreenResult(ok = false, message = "插件没有定义 screen(ctx)")
+        } else {
+            PluginScreenResult(ok = true, spec = decodeScreenSpec(hook.call(ctx)))
+        }
+    }
+
+    /**
+     * Calls the plugin's `action(ctx, id, data)`.
+     *
+     * [data] is a plain Kotlin map; booleans stay booleans in Lua (`data.value == true`), form field
+     * values are strings, and `null` entries are omitted entirely.
+     */
+    suspend fun runAction(
+        manifest: PluginManifest,
+        actionId: String,
+        data: Map<String, Any?>,
+    ): PluginRunResult = runScript(
+        manifest = manifest,
+        onTimeout = { log -> PluginRunResult(ok = false, message = "脚本执行超过 10 秒，已中止", log = log) },
+        onFailure = { error, log -> PluginRunResult(ok = false, message = firstLine(error), log = log) },
+    ) { globals, ctx, log ->
+        val hook = globals.get(ENTRY_ACTION)
+        if (!hook.isfunction()) {
+            PluginRunResult(ok = true, message = "脚本已执行（未定义 action）", log = log.snapshot())
+        } else {
+            hook.call(ctx, LuaValue.valueOf(actionId), actionDataToLua(data))
+            PluginRunResult(ok = true, message = "运行完成", log = log.snapshot())
+        }
+    }
+
+    /**
+     * The shared sandbox + timeout + error policy of one script call.
+     *
+     * @param onTimeout called when the per-script cap expires.
+     * @param onFailure called for a compile/runtime error or a missing script.
+     * @param block the actual hook call, running on IO with a fresh sandbox.
+     */
+    private suspend fun <T> runScript(
+        manifest: PluginManifest,
+        onTimeout: (List<String>) -> T,
+        onFailure: (Throwable, List<String>) -> T,
+        block: (Globals, LuaTable, PluginLogSink) -> T,
+    ): T {
         val log = PluginLogSink()
+        val script = manifest.script?.takeIf { it.isNotBlank() }
+            ?: return onFailure(IllegalStateException("这个插件没有脚本"), log.snapshot())
         return try {
             withTimeout(SCRIPT_TIMEOUT_MS) {
                 withContext(Dispatchers.IO) {
@@ -104,34 +210,30 @@ class PluginRunner(
                     val ctx = createContext(manifest, log)
                     // Compile + run the chunk first: top-level statements are the script's own
                     // setup, and a syntax error must surface before any hook is looked up.
-                    globals.load(script, "@${manifest.id.take(32)}").call()
-                    val hook = globals.get(entry)
-                    if (!hook.isfunction()) {
-                        if (entry == ENTRY_APP_START) {
-                            PluginRunResult(ok = true, message = "未定义 onAppStart", log = log.snapshot())
-                        } else {
-                            PluginRunResult(ok = true, message = "脚本已执行（未定义 onRun）", log = log.snapshot())
-                        }
-                    } else {
-                        hook.call(ctx)
-                        PluginRunResult(
-                            ok = true,
-                            message = if (entry == ENTRY_APP_START) "onAppStart 已执行" else "运行完成",
-                            log = log.snapshot(),
-                        )
-                    }
+                    globals.load(script, "@" + manifest.id.take(32)).call()
+                    block(globals, ctx, log)
                 }
             }
         } catch (timeout: TimeoutCancellationException) {
             // Caught before CancellationException: the timeout is a cancellation, but here it is a
             // normal outcome of the plugin, not the caller going away.
             Timber.tag(TAG).w("plugin %s hit the %dms cap", manifest.id, SCRIPT_TIMEOUT_MS)
-            PluginRunResult(ok = false, message = "脚本执行超过 10 秒，已中止", log = log.snapshot())
+            onTimeout(log.snapshot())
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
             Timber.tag(TAG).w(error, "plugin %s failed", manifest.id)
-            PluginRunResult(ok = false, message = firstLine(error), log = log.snapshot())
+            onFailure(error, log.snapshot())
+        }
+    }
+
+    /** Decodes `screen(ctx)`'s return value; a bad shape is a clean screen failure, not a crash. */
+    private fun decodeScreenSpec(value: LuaValue): ScreenSpec {
+        val element = luaToJson(value)
+        return runCatching {
+            json.decodeFromString(ScreenSpec.serializer(), element.toString())
+        }.getOrElse { error ->
+            throw IllegalStateException("screen(ctx) 返回的界面不符合规格：" + firstLine(error))
         }
     }
 
@@ -147,7 +249,7 @@ class PluginRunner(
         return globals
     }
 
-    /** The `ctx` table handed to `onRun` / `onAppStart`. */
+    /** The `ctx` table handed to the hooks. */
     private fun createContext(manifest: PluginManifest, log: PluginLogSink): LuaTable {
         val pluginId = manifest.id
         val storageTable = table(
@@ -222,12 +324,81 @@ class PluginRunner(
                 }
             },
         )
-        val uiTable = table(
-            "open" to fn { args ->
-                uiBridge.open(args.arg(1).tojstring())
+        val apiTable = table(
+            "history" to table(
+                "list" to fn { historyArray(await { uiApi.historyList() }) },
+                "remove" to fn { args ->
+                    await { uiApi.historyRemove(args.arg(1).toint()) }
+                    LuaValue.TRUE
+                },
+                "clear" to fn {
+                    await { uiApi.historyClear() }
+                    LuaValue.TRUE
+                },
+            ),
+            "filter" to table(
+                "list" to fn { filterArray(await { uiApi.filterList() }) },
+                "settings" to fn {
+                    val settings = await { uiApi.filterSettings() }
+                    table(
+                        "master" to LuaValue.valueOf(settings.master),
+                        "filterOp" to LuaValue.valueOf(settings.filterOp),
+                    )
+                },
+                "add" to fn { args ->
+                    val added = await {
+                        uiApi.filterAdd(args.arg(1).tojstring(), args.arg(2).optjstring("keyword"))
+                    }
+                    addResultTable(added.ok, added.error)
+                },
+                "setEnabled" to fn { args ->
+                    await { uiApi.filterSetEnabled(args.arg(1).tojstring(), args.arg(2).toboolean()) }
+                    LuaValue.TRUE
+                },
+                "remove" to fn { args ->
+                    await { uiApi.filterRemove(args.arg(1).tojstring()) }
+                    LuaValue.TRUE
+                },
+                "setMaster" to fn { args ->
+                    await { uiApi.filterSetMaster(args.arg(1).toboolean()) }
+                    LuaValue.TRUE
+                },
+                "setFilterOp" to fn { args ->
+                    await { uiApi.filterSetFilterOp(args.arg(1).toboolean()) }
+                    LuaValue.TRUE
+                },
+            ),
+            "cache" to table(
+                "stats" to fn { cacheStatsTable(await { uiApi.cacheStats() }) },
+                "clear" to fn {
+                    await { uiApi.cacheClear() }
+                    LuaValue.TRUE
+                },
+                "setEnabled" to fn { args ->
+                    await { uiApi.cacheSetEnabled(args.arg(1).toboolean()) }
+                    LuaValue.TRUE
+                },
+            ),
+        )
+        val navTable = table(
+            "openThread" to fn { args ->
+                val tid = args.arg(1).toint()
+                if (tid > 0) uiBridge.openThread(tid, args.arg(2).optjstring(""))
                 LuaValue.TRUE
             },
         )
+        val confirmFn = fn { args ->
+            val message = args.arg(1).tojstring().trim()
+            if (message.isEmpty()) return@fn LuaValue.FALSE
+            try {
+                LuaValue.valueOf(await { uiBridge.confirm(message) })
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                Timber.tag(TAG).w(error, "ctx.confirm failed")
+                LuaValue.FALSE
+            }
+        }
         return table(
             "log" to fn { args ->
                 log.add(args.arg(1).tojstring())
@@ -241,8 +412,130 @@ class PluginRunner(
             "forum" to forumTable,
             "imageHost" to imageHostTable,
             "http" to httpTable,
-            "ui" to uiTable,
+            "api" to apiTable,
+            "nav" to navTable,
+            "confirm" to confirmFn,
         )
+    }
+
+    // ---- Lua value builders ----------------------------------------------------
+
+    private fun historyArray(items: List<PluginHistoryItem>): LuaTable = LuaTable().apply {
+        items.forEachIndexed { index, item ->
+            set(
+                index + 1,
+                table(
+                    "tid" to LuaValue.valueOf(item.tid),
+                    "title" to LuaValue.valueOf(item.title),
+                    "forum" to (item.forum?.let { LuaValue.valueOf(it) } ?: LuaValue.NIL),
+                    "visitedAt" to LuaValue.valueOf(item.visitedAt.toDouble()),
+                    "visitedAtText" to LuaValue.valueOf(item.visitedAtText),
+                ),
+            )
+        }
+    }
+
+    private fun filterArray(items: List<PluginFilterItem>): LuaTable = LuaTable().apply {
+        items.forEachIndexed { index, item ->
+            set(
+                index + 1,
+                table(
+                    "id" to LuaValue.valueOf(item.id),
+                    "pattern" to LuaValue.valueOf(item.pattern),
+                    "type" to LuaValue.valueOf(item.type),
+                    "enabled" to LuaValue.valueOf(item.enabled),
+                ),
+            )
+        }
+    }
+
+    private fun cacheStatsTable(stats: PluginCacheStats): LuaTable = table(
+        "count" to LuaValue.valueOf(stats.count),
+        "bytes" to LuaValue.valueOf(stats.bytes.toDouble()),
+        "enabled" to LuaValue.valueOf(stats.enabled),
+    )
+
+    private fun addResultTable(ok: Boolean, error: String?): LuaTable = table(
+        "ok" to LuaValue.valueOf(ok),
+        "error" to (error?.let { LuaValue.valueOf(it) } ?: LuaValue.NIL),
+    )
+
+    /** Turns the Kotlin action payload into the Lua `data` table (null entries are omitted). */
+    private fun actionDataToLua(data: Map<String, Any?>): LuaTable {
+        val table = LuaTable()
+        data.forEach { (key, value) ->
+            if (key.isBlank()) return@forEach
+            val lua = when (value) {
+                null -> LuaValue.NIL
+                is Boolean -> LuaValue.valueOf(value)
+                is Int -> LuaValue.valueOf(value)
+                is Long -> LuaValue.valueOf(value.toDouble())
+                is Number -> LuaValue.valueOf(value.toDouble())
+                is String -> LuaValue.valueOf(value)
+                else -> LuaValue.valueOf(value.toString())
+            }
+            if (!lua.isnil()) table.set(LuaValue.valueOf(key), lua)
+        }
+        return table
+    }
+
+    /**
+     * Converts a Lua table/value into JSON so [ScreenSpec] can be decoded from it.
+     *
+     * A table with only positive integer keys becomes a JSON array (an empty table is an empty
+     * array — `rows = {}` must become `[]`), everything else becomes an object. Non-scalar leaves
+     * (functions, userdata) degrade to `null` rather than failing the whole screen, and both depth
+     * and entry counts are capped so a runaway script cannot exhaust memory here.
+     */
+    private fun luaToJson(value: LuaValue, depth: Int = 0): JsonElement {
+        if (depth > MAX_JSON_DEPTH) return JsonNull
+        return when {
+            value.isnil() -> JsonNull
+            value.isboolean() -> JsonPrimitive(value.toboolean())
+            value.isnumber() -> if (value.isint()) {
+                JsonPrimitive(value.toint())
+            } else {
+                JsonPrimitive(value.todouble())
+            }
+            value.isstring() -> JsonPrimitive(value.tojstring())
+            value.istable() -> luaTableToJson(value.checktable(), depth)
+            else -> JsonNull
+        }
+    }
+
+    private fun luaTableToJson(table: LuaTable, depth: Int): JsonElement {
+        var count = 0
+        var arrayLike = true
+        var maxIndex = 0
+        var key: LuaValue = LuaValue.NIL
+        while (true) {
+            val next = table.next(key)
+            val current = next.arg1()
+            if (current.isnil()) break
+            key = current
+            count++
+            val index = if (current.isint()) current.toint() else -1
+            if (index <= 0) arrayLike = false else maxIndex = maxOf(maxIndex, index)
+            if (count > MAX_JSON_ENTRIES) break
+        }
+        if (count == 0 || arrayLike) {
+            return buildJsonArray {
+                for (index in 1..maxIndex) add(luaToJson(table.get(index), depth + 1))
+            }
+        }
+        return buildJsonObject {
+            key = LuaValue.NIL
+            var added = 0
+            while (true) {
+                val next = table.next(key)
+                val current = next.arg1()
+                if (current.isnil()) break
+                key = current
+                if (added++ >= MAX_JSON_ENTRIES) break
+                if (!current.isstring() && !current.isnumber()) continue
+                put(current.tojstring(), luaToJson(next.arg(2), depth + 1))
+            }
+        }
     }
 
     /**
@@ -265,7 +558,7 @@ class PluginRunner(
 
         val name = sanitiseFileName(fileName)
         val mime = mimeTypeOf(name)
-        val temp = File(uploadDir, "upload_${System.nanoTime()}_$name")
+        val temp = File(uploadDir, "upload_" + System.nanoTime() + "_" + name)
         return try {
             uploadDir.mkdirs()
             temp.writeBytes(bytes)
@@ -359,7 +652,7 @@ class PluginRunner(
             }
         }
         val trimmed = cleaned.trim('.').take(MAX_FILE_NAME_CHARS).ifBlank { "image.png" }
-        return if ('.' in trimmed) trimmed else "$trimmed.png"
+        return if ('.' in trimmed) trimmed else trimmed + ".png"
     }
 
     private fun mimeTypeOf(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
@@ -390,6 +683,8 @@ class PluginRunner(
         const val TAG = "PluginRunner"
         const val ENTRY_RUN = "onRun"
         const val ENTRY_APP_START = "onAppStart"
+        const val ENTRY_SCREEN = "screen"
+        const val ENTRY_ACTION = "action"
         const val SCRIPT_TIMEOUT_MS = 10_000L
         const val UPLOAD_DIR = "plugin_upload"
         const val MAX_BODY_CHARS = 200_000
@@ -399,6 +694,8 @@ class PluginRunner(
         const val MAX_FORM_VALUE_CHARS = 2_048
         const val MAX_FILE_NAME_CHARS = 80
         const val TOAST_MAX_CHARS = 300
+        const val MAX_JSON_DEPTH = 24
+        const val MAX_JSON_ENTRIES = 4_096
         const val TRUNCATED_MARK = "…(truncated)"
 
         /**
