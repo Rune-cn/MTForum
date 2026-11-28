@@ -3117,3 +3117,20 @@ python tools/render_app_icon.py  → foreground safe-zone reach 30.60dp (< 33dp)
   import `Glass*`/`Window*`；阻塞读写都包了 `withTimeout+Dispatchers.IO`。
 - 包格式：见 §36 末尾新增的说明（清单 `script` 是文件名，App 现仅支持单 JSON 内联脚本）。
 - 真机未验证：Lua 渲染观感、`ctx.confirm` 阻塞超时、10s 上限对纯 Lua 死循环无效。
+
+---
+
+## 37. 插件权限、日志页与 MCP 迁移（2026-11-29）
+
+- **权限**：`PluginManifest.permissions`（network / session / storage / image_host / ui / notify）。安装时用
+  `MiuixConfirmDialog` 列出中文权限名与解释，**同意才写入安装态**；安装态记录 grantedPermissions，
+  `PluginRunner` 按授权裁剪 `ctx.http / ctx.api / ctx.imageHost / ctx.ui / ctx.notify`——缺权限时 API 返回
+  `{ok=false, message="缺少权限 …"}`，不抛异常。卡片可查看并撤销授权。
+- **运行日志**：独立 `Route.PluginLogs` 页面（设置→插件顶栏、关于页各一个入口）。级别芯片（全部/调试/信息/警告/错误）、
+  插件芯片、关键字搜索、跟随最新、复制全部、清空；每行时间 + 彩条 + 插件名，多行可展开，错误行淡红底。
+  数据仍是既有的 `plugin_log_v1`（≤500 条，DEBUG 级才逐行记录 `ctx.log`）。
+- **API 扩宽**：`ctx.api.threads.get/list`、`search`、`boards.list/move/setHidden`、
+  `mcp.status/setEnabled/setPort/tools`、`user.me`、`cache.*`、`ctx.notify`；对照表与示例见
+  [PLUGIN_API.md](PLUGIN_API.md)。
+- **MCP 迁移**：新插件包 `mcp-server`（状态/端口/开关/工具清单，走 `ctx.api.mcp.*`）；App 内 MCP 原生设置页
+  不再有入口，服务本体仍由 `McpServerController` 运行，只是控制面归插件。

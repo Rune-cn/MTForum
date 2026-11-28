@@ -422,6 +422,13 @@ bash tools/build.sh :app:lintVitalStableRelease    # 改字符串后必跑
       （`plugin_installed_v1`），本地安装把脚本文本复制进来，绝不引用外部文件。帖子缓存本身仍由
       `ForumViewModel.loadThreadPage` 写入（只第 1 页、上限 200、LRU、开关）——插件只负责查看/清空/开关。
 
+### 插件权限与日志（规则 41 续）
+
+- 插件必须**声明** `permissions` 并在安装时由用户确认；`PluginRunner` 按 `grantedPermissions` 裁剪
+  `ctx`（缺权限返回失败对象，不抛异常）。新增危险 API 时同时加权限、加中文说明、改 `docs/PLUGIN_API.md`。
+- 运行日志是**独立页面**（`Route.PluginLogs`），有级别/插件/关键字筛选与复制；不要再把它塞进关于页正文。
+- MCP 的控制面（开关/端口）由 `mcp-server` 插件持有，App 内不再有原生 MCP 设置入口。
+
 ## Miuix 双风格（OS3 / OS4）
 
 - **唯一开关**：`ThemeState.useMiuixOs4` → `AppTheme.useMiuixOs4`（CompositionLocal）。

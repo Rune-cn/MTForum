@@ -35,11 +35,12 @@ OS3 窗口 / OS4 玻璃两套风格、动态取色、模糊与预测式返回。
 | 搜索 | 论坛内关键词搜索（登录后）：**入口只有首页顶栏放大镜**，覆盖层带最近搜索（本地保存、可清除） |
 | 消息 / 提醒 | 私信 + 系统提醒 / 回复我的 / 我的帖子，点行进对应帖子 |
 | 每日签到 | 首页右上角入口（登录后）：今日排名 / 连续 / 累计，已签到置灰，服务器文案原样提示 |
-| 插件中心 | 设置 → 插件：插件用 **Lua 自己描述界面**（声明式 `ScreenSpec`：文本/说明/列表/表单/动作），宿主只负责渲染并暴露 `ctx.api`（浏览历史 / 评论屏蔽 / 帖子缓存）；卡片为 开关 + 打开/卸载(icon)；另可装远程 `plugins.json` 的脚本（沙箱只暴露 `ctx`，10s 上限） |
-| 内置插件包 | `plugin-packages/` 发布 thread-history / comment-filter / thread-cache 三个真插件；旧的板块管理 / MCP 原生页暂保留但不再从插件卡片进入 |
+| 插件中心 | 设置 → 插件：插件用 **Lua 自己描述界面**（声明式 `ScreenSpec`：文本/说明/列表/表单/动作），宿主渲染并暴露 `ctx.api`；安装时**列出所需权限**（联网 / 会话 / 存储 / 图床 / 打开页面 / 通知）由你确认，可随时撤销；卡片为 开关 + 打开/卸载(icon)；运行日志在独立页面（级别 + 插件 + 关键字筛选） |
+| 内置插件包 | `plugin-packages/` 发布 thread-history / comment-filter / thread-cache / mcp-server 四个真插件；板块管理原生页暂保留但不再有入口 |
 | 图片查看 | 帖子内图片点击全屏，双指缩放、拖动、双击复位 |
 | 深链 | `thread-*.html` / `forum-*.html` / `forum.php?mod=` / `forum.php` 与 `mtforum://home` 回首页 / `mtforum://` |
-| MCP 服务 | 本机回环只读 MCP 服务器（`POST /mcp`，JSON-RPC 2.0）：只读的版块 / 主题 / 楼层 / 搜索，见 [docs/MCP.md](docs/MCP.md)；入口本轮暂随插件改造下线，下一步迁回 |
+| MCP 服务 | 本机回环只读 MCP 服务器（`POST /mcp`，JSON-RPC 2.0）：只读的版块 / 主题 / 楼层 / 搜索，见 [docs/MCP.md](docs/MCP.md)；**开关/端口由 mcp-server 插件管理**，App 内不再有原生设置页 |
+> 插件开发文档：[docs/PLUGIN_API.md](docs/PLUGIN_API.md) —— manifest（含 `permissions`）、`screen(ctx)` 的 ScreenSpec、`action(ctx,id,data)`、`ctx` API 与权限对照、错误/超时、示例与仓库结构。
 | 帖子缓存 | 打开过的帖子第 1 页写到本机（开关默认开、上限 200 条 LRU）；断网/加载失败时回退缓存，帖子页显示「来自缓存 · 时间」 |
 | 主题 | OS3 / OS4 双风格、动态取色、HyperOS 预测式返回；主题模式用示例应用的「预览卡片 + 跟随系统」 |
 
