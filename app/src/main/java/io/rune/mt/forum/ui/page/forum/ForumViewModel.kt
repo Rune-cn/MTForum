@@ -158,6 +158,9 @@ data class ThreadDisplayState(
  * does not re-fetch the board index. Page 2+ of a listing or thread is appended instead of
  * replacing the list, so "load more" behaves like the site's own paging.
  */
+/** Plugin id that owns the comment filter (rule 41). */
+private const val PLUGIN_COMMENT_FILTER = "comment-filter"
+
 class ForumViewModel(
     private val repository: ForumRepository,
     private val drafts: ForumDraftRepository,
