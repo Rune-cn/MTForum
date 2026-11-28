@@ -159,6 +159,7 @@ class ReplySheetTest {
                     // never downloads, the client only has to exist.
                     single { ForumHttpClient(ForumCookieJar()) }
                     viewModelOf(::ForumViewModel)
+                    single<io.rune.mt.forum.domain.plugin.PluginGate> { io.rune.mt.forum.domain.plugin.PluginGate.AlwaysOn }
                 },
             )
         }

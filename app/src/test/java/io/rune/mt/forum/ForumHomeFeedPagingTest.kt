@@ -146,6 +146,7 @@ class ForumHomeFeedPagingTest {
                     }
                     single<ForumSearchHistoryRepository> { FeedFakeSearchHistory() }
                     viewModelOf(::ForumViewModel)
+                    single<io.rune.mt.forum.domain.plugin.PluginGate> { io.rune.mt.forum.domain.plugin.PluginGate.AlwaysOn }
                     viewModelOf(::ForumSignInViewModel)
                     viewModelOf(::ForumSearchHistoryViewModel)
                 },

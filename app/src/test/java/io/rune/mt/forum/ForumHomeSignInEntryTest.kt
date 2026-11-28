@@ -130,6 +130,7 @@ class ForumHomeSignInEntryTest {
                     // this view model; the sheet tests never open it.
                     single<ForumSearchHistoryRepository> { HomeFakeSearchHistory() }
                     viewModelOf(::ForumViewModel)
+                    single<io.rune.mt.forum.domain.plugin.PluginGate> { io.rune.mt.forum.domain.plugin.PluginGate.AlwaysOn }
                     viewModelOf(::ForumSignInViewModel)
                     viewModelOf(::ForumSearchHistoryViewModel)
                 },
