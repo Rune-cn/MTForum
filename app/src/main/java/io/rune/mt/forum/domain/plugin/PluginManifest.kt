@@ -133,6 +133,14 @@ data class PluginRepositoryConfig(
     /** The catalogue origin, `https://github.com/owner/repo`. */
     fun url(): String = "https://github.com/" + owner + "/" + repo
 
+    /** False when any part is blank: such a config can never build a URL. */
+    val isComplete: Boolean
+        get() = owner.isNotBlank() && repo.isNotBlank() && branch.isNotBlank()
+
+    /** The catalogue URL this config resolves to. */
+    val manifestUrl: String
+        get() = "https://raw.githubusercontent.com/${owner.trim()}/${repo.trim()}/${branch.trim()}/plugins.json"
+
     companion object {
         /**
          * Accepts what a user actually pastes: a full GitHub URL (with or without `.git`,
@@ -155,17 +163,7 @@ data class PluginRepositoryConfig(
             if (owner.isBlank() || repo.isBlank() || branch.isBlank()) return null
             return PluginRepositoryConfig(owner, repo, branch)
         }
-    }
 
-    /** False when any part is blank: such a config can never build a URL. */
-    val isComplete: Boolean
-        get() = owner.isNotBlank() && repo.isNotBlank() && branch.isNotBlank()
-
-    /** The catalogue URL this config resolves to. */
-    val manifestUrl: String
-        get() = "https://raw.githubusercontent.com/${owner.trim()}/${repo.trim()}/${branch.trim()}/plugins.json"
-
-    companion object {
         const val DEFAULT_OWNER = "Rune-cn"
         const val DEFAULT_REPO = "MTForum-Plugins"
         const val DEFAULT_BRANCH = "main"
