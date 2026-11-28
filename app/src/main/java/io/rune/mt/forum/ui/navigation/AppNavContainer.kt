@@ -293,6 +293,9 @@ fun AppNavContainer(
                     pluginId = arg.pluginId,
                     enableBlur = useBlur,
                     outerPadding = PaddingValues(),
+                    // Lets `ctx.ui.open("home"|"messages"|"settings")` select a shell tab; the
+                    // page itself owns every Route mapping (rule 41).
+                    sharedViewModel = sharedViewModel,
                 )
             }
             entry<Route.ThreadCache>(swipeDismiss = swipeBackDirection) {

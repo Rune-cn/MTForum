@@ -15,11 +15,19 @@ import io.rune.mt.forum.domain.plugin.PluginAccess
 import io.rune.mt.forum.domain.plugin.PluginManifest
 import io.rune.mt.forum.domain.plugin.PluginPermissions
 import io.rune.mt.forum.domain.plugin.PluginRunResult
+import io.rune.mt.forum.domain.plugui.PluginBoardCategory
 import io.rune.mt.forum.domain.plugui.PluginBoardList
 import io.rune.mt.forum.domain.plugui.PluginCacheStats
+import io.rune.mt.forum.domain.plugui.PluginDraftRow
+import io.rune.mt.forum.domain.plugui.PluginFavoriteRow
 import io.rune.mt.forum.domain.plugui.PluginFilterItem
 import io.rune.mt.forum.domain.plugui.PluginHistoryItem
 import io.rune.mt.forum.domain.plugui.PluginMcpStatus
+import io.rune.mt.forum.domain.plugui.PluginMessageBubble
+import io.rune.mt.forum.domain.plugui.PluginMessageRow
+import io.rune.mt.forum.domain.plugui.PluginNoticeRow
+import io.rune.mt.forum.domain.plugui.PluginProfile
+import io.rune.mt.forum.domain.plugui.PluginSignInStatus
 import io.rune.mt.forum.domain.plugui.PluginMcpTool
 import io.rune.mt.forum.domain.plugui.PluginScreenResult
 import io.rune.mt.forum.domain.plugui.PluginThreadDetail
@@ -86,7 +94,15 @@ import timber.log.Timber
  *   ctx.api.boards.move(fid, to)              -- reorder (0-based); true on success
  *   ctx.api.boards.setHidden(fid, true)       -- hide / unhide a board
  *   ctx.api.user.me()                         -- { uid, name, isLoggedIn }
- *   ctx.api.mcp.status()                      -- { enabled, port, running, message }
+ *   ctx.api.messages.list()                   -- { {uid,name,lastMessage,time,unread}, … }
+ *   ctx.api.messages.conversation(uid)        -- { {fromMe,sender,time,text}, … } (≤30 bubbles)
+ *   ctx.api.notices.list("system")            -- { {tid,title,time}, … } kind=system|interactive|myposts
+ *   ctx.api.favorites.list()                  -- { {tid,title,time}, … }
+ *   ctx.api.drafts.list()                     -- { {tid,title,forum,time}, … }
+ *   ctx.api.profile.get(uid)                  -- { uid,name,level,credits,posts,replies,following,followers,signature }
+ *   ctx.api.signin.status()                   -- { signedIn, rank, days, message }
+ *   ctx.api.boards.categories(fid)            -- { {typeId,name}, … }
+ *   local opened = ctx.ui.open("favorites")    -- { ok, message } (page table in docs/PLUGIN_API.md) *   ctx.api.mcp.status()                      -- { enabled, port, running, message }
  *   ctx.api.mcp.setEnabled(true)              -- switch the local MCP server
  *   ctx.api.mcp.setPort(8765)                 -- true when the port is valid
  *   ctx.api.mcp.tools()                       -- { {name, description}, … }
@@ -117,9 +133,9 @@ import timber.log.Timber
  * | `ctx.log`, `ctx.toast` | — |
  * | `ctx.storage`, `ctx.api.history/filter/cache` | `storage` |
  * | `ctx.http` | `network` |
- * | `ctx.forum`, `ctx.api.threads/search/boards/user` | `session` |
+ * | `ctx.forum`, `ctx.api.threads/search/boards/user`, `ctx.api.messages/notices/favorites/drafts/profile/signin` | `session` |
  * | `ctx.imageHost` | `image_host` |
- * | `ctx.nav`, `ctx.confirm`, `ctx.api.mcp` | `ui` |
+ * | `ctx.nav`, `ctx.ui`, `ctx.confirm`, `ctx.api.mcp` | `ui` |
  * | `ctx.notify` | `notify` |
  *
  * ## Threading and failure policy
@@ -476,6 +492,42 @@ class PluginRunner(
                 "setHidden" to gated(access, PluginPermissions.SESSION, deny = { LuaValue.FALSE }) { args ->
                     LuaValue.valueOf(await { uiApi.boardsSetHidden(args.arg(1).toint(), args.arg(2).toboolean()) })
                 },
+                "categories" to gated(access, PluginPermissions.SESSION) { args ->
+                    boardCategoryArray(await { uiApi.boardsCategories(args.arg(1).toint()) })
+                },
+            ),
+            "messages" to table(
+                "list" to gated(access, PluginPermissions.SESSION) {
+                    messageRowArray(await { uiApi.messagesList() })
+                },
+                "conversation" to gated(access, PluginPermissions.SESSION) { args ->
+                    messageBubbleArray(await { uiApi.messagesConversation(args.arg(1).toint()) })
+                },
+            ),
+            "notices" to table(
+                "list" to gated(access, PluginPermissions.SESSION) { args ->
+                    noticeRowArray(await { uiApi.noticesList(args.arg(1).optjstring("system")) })
+                },
+            ),
+            "favorites" to table(
+                "list" to gated(access, PluginPermissions.SESSION) {
+                    favoriteRowArray(await { uiApi.favoritesList() })
+                },
+            ),
+            "drafts" to table(
+                "list" to gated(access, PluginPermissions.SESSION) {
+                    draftRowArray(await { uiApi.draftsList() })
+                },
+            ),
+            "profile" to table(
+                "get" to gated(access, PluginPermissions.SESSION) { args ->
+                    profileTable(await { uiApi.profileGet(args.arg(1).toint()) })
+                },
+            ),
+            "signin" to table(
+                "status" to gated(access, PluginPermissions.SESSION) {
+                    signinStatusTable(await { uiApi.signinStatus() })
+                },
             ),
             "user" to table(
                 "me" to gated(access, PluginPermissions.SESSION) { userTable(await { uiApi.userMe() }) },
@@ -497,6 +549,20 @@ class PluginRunner(
                 val tid = args.arg(1).toint()
                 if (tid > 0) uiBridge.openThread(tid, args.arg(2).optjstring(""))
                 LuaValue.TRUE
+            },
+        )
+        // `ctx.ui.open(page, args?)`: the wide navigation surface. The page id + args are validated
+        // against PluginPages in the bridge, then the only plugin-screen subscriber turns them into
+        // a Route; the result is an honest `{ ok, message }` table (see PluginUiBridge.openPage).
+        val uiTable = table(
+            "open" to gated(access, PluginPermissions.UI) { args ->
+                val page = args.arg(1).tojstring().trim()
+                val pageArgs = luaTableToMap(args.arg(2))
+                val outcome = await { uiBridge.openPage(page, pageArgs) }
+                table(
+                    "ok" to LuaValue.valueOf(outcome.ok),
+                    "message" to LuaValue.valueOf(outcome.message.take(MAX_MESSAGE_CHARS)),
+                )
             },
         )
         val confirmFn = gated(access, PluginPermissions.UI, deny = { LuaValue.FALSE }) { args ->
@@ -539,6 +605,7 @@ class PluginRunner(
             "http" to httpTable,
             "api" to apiTable,
             "nav" to navTable,
+            "ui" to uiTable,
             "confirm" to confirmFn,
             "notify" to notifyFn,
         )
@@ -675,6 +742,115 @@ class PluginRunner(
             )
         }
     }
+
+    /** `messages.list()`: one row per conversation. */
+    private fun messageRowArray(rows: List<PluginMessageRow>): LuaTable = LuaTable().apply {
+        rows.forEachIndexed { index, row ->
+            set(
+                index + 1,
+                table(
+                    "uid" to LuaValue.valueOf(row.uid),
+                    "name" to LuaValue.valueOf(row.name),
+                    "lastMessage" to LuaValue.valueOf(row.lastMessage),
+                    "time" to LuaValue.valueOf(row.time),
+                    "unread" to LuaValue.valueOf(row.unread),
+                ),
+            )
+        }
+    }
+
+    /** `messages.conversation(uid)`: plain-text bubbles, newest last. */
+    private fun messageBubbleArray(bubbles: List<PluginMessageBubble>): LuaTable = LuaTable().apply {
+        bubbles.forEachIndexed { index, bubble ->
+            set(
+                index + 1,
+                table(
+                    "fromMe" to LuaValue.valueOf(bubble.fromMe),
+                    "sender" to LuaValue.valueOf(bubble.sender),
+                    "time" to LuaValue.valueOf(bubble.time),
+                    "text" to LuaValue.valueOf(bubble.text),
+                ),
+            )
+        }
+    }
+
+    /** `notices.list(kind)`. */
+    private fun noticeRowArray(rows: List<PluginNoticeRow>): LuaTable = LuaTable().apply {
+        rows.forEachIndexed { index, row ->
+            set(
+                index + 1,
+                table(
+                    "tid" to LuaValue.valueOf(row.tid),
+                    "title" to LuaValue.valueOf(row.title),
+                    "time" to LuaValue.valueOf(row.time),
+                ),
+            )
+        }
+    }
+
+    /** `favorites.list()`. */
+    private fun favoriteRowArray(rows: List<PluginFavoriteRow>): LuaTable = LuaTable().apply {
+        rows.forEachIndexed { index, row ->
+            set(
+                index + 1,
+                table(
+                    "tid" to LuaValue.valueOf(row.tid),
+                    "title" to LuaValue.valueOf(row.title),
+                    "time" to LuaValue.valueOf(row.time),
+                ),
+            )
+        }
+    }
+
+    /** `drafts.list()`. */
+    private fun draftRowArray(rows: List<PluginDraftRow>): LuaTable = LuaTable().apply {
+        rows.forEachIndexed { index, row ->
+            set(
+                index + 1,
+                table(
+                    "tid" to LuaValue.valueOf(row.tid),
+                    "title" to LuaValue.valueOf(row.title),
+                    "forum" to (row.forum?.let { LuaValue.valueOf(it) } ?: LuaValue.NIL),
+                    "time" to LuaValue.valueOf(row.time),
+                ),
+            )
+        }
+    }
+
+    /** `boards.categories(fid)`. */
+    private fun boardCategoryArray(categories: List<PluginBoardCategory>): LuaTable = LuaTable().apply {
+        categories.forEachIndexed { index, category ->
+            set(
+                index + 1,
+                table(
+                    "typeId" to (category.typeId?.let { LuaValue.valueOf(it) } ?: LuaValue.NIL),
+                    "name" to LuaValue.valueOf(category.name),
+                ),
+            )
+        }
+    }
+
+    /** `profile.get(uid)`: nullable counters stay `nil` so a hidden block is never a fake `0`. */
+    private fun profileTable(profile: PluginProfile): LuaTable = table(
+        "uid" to LuaValue.valueOf(profile.uid),
+        "name" to LuaValue.valueOf(profile.name),
+        "level" to (profile.level?.let { LuaValue.valueOf(it) } ?: LuaValue.NIL),
+        "credits" to (profile.credits?.let { LuaValue.valueOf(it) } ?: LuaValue.NIL),
+        "posts" to (profile.posts?.let { LuaValue.valueOf(it) } ?: LuaValue.NIL),
+        "replies" to (profile.replies?.let { LuaValue.valueOf(it) } ?: LuaValue.NIL),
+        "following" to (profile.following?.let { LuaValue.valueOf(it) } ?: LuaValue.NIL),
+        "followers" to (profile.followers?.let { LuaValue.valueOf(it) } ?: LuaValue.NIL),
+        "signature" to (profile.signature?.let { LuaValue.valueOf(it) } ?: LuaValue.NIL),
+        "message" to LuaValue.valueOf(profile.message),
+    )
+
+    /** `signin.status()`. */
+    private fun signinStatusTable(status: PluginSignInStatus): LuaTable = table(
+        "signedIn" to LuaValue.valueOf(status.signedIn),
+        "rank" to LuaValue.valueOf(status.rank),
+        "days" to LuaValue.valueOf(status.days),
+        "message" to LuaValue.valueOf(status.message),
+    )
 
     /**
      * The one deny shape a table-shaped API returns: `{ ok = false, message = "缺少权限 …" }`.

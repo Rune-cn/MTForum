@@ -6,7 +6,9 @@ import io.rune.mt.forum.domain.forum.model.CommentFilterRuleType
 import io.rune.mt.forum.domain.forum.model.InvalidCommentFilterRuleException
 import io.rune.mt.forum.domain.forum.model.arrangeForums
 import io.rune.mt.forum.domain.forum.repository.CommentFilterRepository
+import io.rune.mt.forum.domain.forum.model.ForumNoticeTab
 import io.rune.mt.forum.domain.forum.repository.ForumBoardPreferencesRepository
+import io.rune.mt.forum.domain.forum.repository.ForumDraftService
 import io.rune.mt.forum.domain.forum.repository.ForumLoginRequiredException
 import io.rune.mt.forum.domain.forum.repository.ForumRepository
 import io.rune.mt.forum.domain.forum.repository.ForumThreadHistoryRepository
@@ -15,11 +17,19 @@ import io.rune.mt.forum.domain.mcp.McpServerController
 import io.rune.mt.forum.domain.mcp.McpToolCatalog
 import io.rune.mt.forum.domain.plugui.PluginBoard
 import io.rune.mt.forum.domain.plugui.PluginBoardList
+import io.rune.mt.forum.domain.plugui.PluginBoardCategory
 import io.rune.mt.forum.domain.plugui.PluginCacheStats
+import io.rune.mt.forum.domain.plugui.PluginDraftRow
+import io.rune.mt.forum.domain.plugui.PluginFavoriteRow
 import io.rune.mt.forum.domain.plugui.PluginFilterAddResult
 import io.rune.mt.forum.domain.plugui.PluginFilterItem
 import io.rune.mt.forum.domain.plugui.PluginFilterSettings
 import io.rune.mt.forum.domain.plugui.PluginHistoryItem
+import io.rune.mt.forum.domain.plugui.PluginMessageBubble
+import io.rune.mt.forum.domain.plugui.PluginMessageRow
+import io.rune.mt.forum.domain.plugui.PluginNoticeRow
+import io.rune.mt.forum.domain.plugui.PluginProfile
+import io.rune.mt.forum.domain.plugui.PluginSignInStatus
 import io.rune.mt.forum.domain.plugui.PluginMcpStatus
 import io.rune.mt.forum.domain.plugui.PluginMcpTool
 import io.rune.mt.forum.domain.plugui.PluginThreadDetail
@@ -63,6 +73,8 @@ class PluginUiApiImpl(
     private val filter: CommentFilterRepository,
     private val cache: ForumThreadCacheRepository,
     private val forum: ForumRepository,
+    /** The site's draft service (the 草稿 list is site data, not a local store). */
+    private val draftService: ForumDraftService,
     private val boardPreferences: ForumBoardPreferencesRepository,
     private val appSettings: AppSettingsRepository,
     private val mcp: McpServerController,
@@ -339,6 +351,187 @@ class PluginUiApiImpl(
     override suspend fun mcpTools(): List<PluginMcpTool> = McpToolCatalog.tools.map { tool ->
         PluginMcpTool(name = tool.name, description = tool.description)
     }
+
+    // ---- 私信 / 提醒 / 收藏 / 草稿 / 资料 / 签到 / 分类（只读） ----------------
+
+    override suspend fun messagesList(): List<PluginMessageRow> = withContext(Dispatchers.IO) {
+        try {
+            forum.getConversations(1).map { conversation ->
+                PluginMessageRow(
+                    uid = conversation.uid,
+                    name = conversation.name,
+                    lastMessage = conversation.lastPreview.orEmpty(),
+                    time = conversation.lastTimeText.orEmpty(),
+                )
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (login: ForumLoginRequiredException) {
+            Timber.tag(TAG).i("plugin messages list needs a session")
+            emptyList()
+        } catch (error: Exception) {
+            Timber.tag(TAG).w(error, "plugin messages list failed")
+            emptyList()
+        }
+    }
+
+    override suspend fun messagesConversation(uid: Int): List<PluginMessageBubble> =
+        withContext(Dispatchers.IO) {
+            if (uid <= 0) return@withContext emptyList()
+            try {
+                forum.getConversation(uid, 1).messages
+                    .takeLast(PluginUiApi.MAX_CONVERSATION_MESSAGES)
+                    .map { message ->
+                        PluginMessageBubble(
+                            fromMe = message.isMine,
+                            sender = message.fromName,
+                            time = message.timeText.orEmpty(),
+                            text = ForumBodyParser.plainText(message.contentHtml).trim()
+                                .take(PluginUiApi.MAX_CONVERSATION_CHARS),
+                        )
+                    }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (login: ForumLoginRequiredException) {
+                Timber.tag(TAG).i("plugin conversation %d needs a session", uid)
+                emptyList()
+            } catch (error: Exception) {
+                Timber.tag(TAG).w(error, "plugin conversation %d failed", uid)
+                emptyList()
+            }
+        }
+
+    override suspend fun noticesList(kind: String): List<PluginNoticeRow> = withContext(Dispatchers.IO) {
+        val tab = when (kind.trim().lowercase()) {
+            "interactive", "reply" -> ForumNoticeTab.Reply
+            "mypost", "myposts" -> ForumNoticeTab.MyPost
+            else -> ForumNoticeTab.System
+        }
+        try {
+            forum.getNotices(tab, 1).notices.map { notice ->
+                PluginNoticeRow(
+                    tid = notice.tid ?: 0,
+                    title = notice.threadTitle,
+                    time = notice.timeText.orEmpty(),
+                )
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (login: ForumLoginRequiredException) {
+            Timber.tag(TAG).i("plugin notices %s needs a session", kind)
+            emptyList()
+        } catch (error: Exception) {
+            Timber.tag(TAG).w(error, "plugin notices %s failed", kind)
+            emptyList()
+        }
+    }
+
+    override suspend fun favoritesList(): List<PluginFavoriteRow> = withContext(Dispatchers.IO) {
+        try {
+            forum.getFavorites(1).map { favorite ->
+                PluginFavoriteRow(
+                    tid = favorite.tid ?: 0,
+                    title = favorite.title,
+                    time = favorite.timeText.orEmpty(),
+                )
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (login: ForumLoginRequiredException) {
+            Timber.tag(TAG).i("plugin favorites need a session")
+            emptyList()
+        } catch (error: Exception) {
+            Timber.tag(TAG).w(error, "plugin favorites failed")
+            emptyList()
+        }
+    }
+
+    override suspend fun draftsList(): List<PluginDraftRow> = withContext(Dispatchers.IO) {
+        try {
+            draftService.getDrafts(1).drafts.map { draft ->
+                PluginDraftRow(
+                    tid = draft.tid,
+                    title = draft.title,
+                    forum = draft.forumName,
+                    time = draft.timeText.orEmpty(),
+                )
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (login: ForumLoginRequiredException) {
+            Timber.tag(TAG).i("plugin drafts need a session")
+            emptyList()
+        } catch (error: Exception) {
+            Timber.tag(TAG).w(error, "plugin drafts failed")
+            emptyList()
+        }
+    }
+
+    override suspend fun profileGet(uid: Int): PluginProfile = withContext(Dispatchers.IO) {
+        if (uid <= 0) {
+            return@withContext PluginProfile(uid = uid, message = "uid 必须是正整数")
+        }
+        try {
+            val profile = forum.getUserProfileDetail(uid)
+            PluginProfile(
+                uid = profile.uid,
+                name = profile.name,
+                level = profile.levelText,
+                credits = profile.credits,
+                posts = profile.threadCount,
+                replies = profile.replyCount,
+                following = profile.followingCount,
+                followers = profile.followerCount,
+                signature = profile.signature,
+            )
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (login: ForumLoginRequiredException) {
+            PluginProfile(uid = uid, message = "这个资料页需要登录后才能读取")
+        } catch (error: Exception) {
+            Timber.tag(TAG).w(error, "plugin profile %d failed", uid)
+            PluginProfile(uid = uid, message = error.message ?: "读取资料失败")
+        }
+    }
+
+    override suspend fun signinStatus(): PluginSignInStatus = withContext(Dispatchers.IO) {
+        try {
+            val state = forum.getSignInState()
+            PluginSignInStatus(
+                signedIn = state.alreadySignedToday,
+                rank = state.todayRank ?: 0,
+                days = state.streakDays ?: 0,
+                message = state.resultMessage.orEmpty(),
+            )
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (login: ForumLoginRequiredException) {
+            PluginSignInStatus(message = "签到需要登录")
+        } catch (error: Exception) {
+            Timber.tag(TAG).w(error, "plugin signin status failed")
+            PluginSignInStatus(message = error.message ?: "读取签到状态失败")
+        }
+    }
+
+    override suspend fun boardsCategories(fid: Int): List<PluginBoardCategory> =
+        withContext(Dispatchers.IO) {
+            if (fid <= 0) return@withContext emptyList()
+            try {
+                // The category strip is printed by the same board response, so this is one read of
+                // the existing repository, never a second request path.
+                forum.getThreads(fid, 1).categories.map { category ->
+                    PluginBoardCategory(typeId = category.typeId, name = category.name)
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (login: ForumLoginRequiredException) {
+                Timber.tag(TAG).i("plugin board %d categories need a session", fid)
+                emptyList()
+            } catch (error: Exception) {
+                Timber.tag(TAG).w(error, "plugin board %d categories failed", fid)
+                emptyList()
+            }
+        }
 
     // ---- helpers ------------------------------------------------------------
 

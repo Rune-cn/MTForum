@@ -36,11 +36,11 @@ OS3 窗口 / OS4 玻璃两套风格、动态取色、模糊与预测式返回。
 | 消息 / 提醒 | 私信 + 系统提醒 / 回复我的 / 我的帖子，点行进对应帖子 |
 | 每日签到 | 首页右上角入口（登录后）：今日排名 / 连续 / 累计，已签到置灰，服务器文案原样提示 |
 | 插件中心 | 设置 → 插件：插件用 **Lua 自己描述界面**（声明式 `ScreenSpec`），宿主渲染并暴露 `ctx.api`；安装时列出所需权限（联网/会话/存储/图床/页面/通知）由你确认，可撤销；运行日志独立页面（级别 + 插件 + 关键字筛选） |
-| 内置插件包 | `plugin-packages/` 发布 thread-history / comment-filter / thread-cache / mcp-server 四个真插件；板块管理原生页暂保留但不再有入口 |
+| 内置插件包 | `plugin-packages/` 发布 thread-history / comment-filter / thread-cache / mcp-server 四个真插件；板块管理原生页保留，插件可经 `ctx.ui.open("boardManager")` 进入 |
 | 图片查看 | 帖子内图片点击全屏，双指缩放、拖动、双击复位 |
 | 深链 | `thread-*.html` / `forum-*.html` / `forum.php?mod=` / `forum.php` 与 `mtforum://home` 回首页 / `mtforum://` |
 | MCP 服务 | 本机回环只读 MCP 服务器（`POST /mcp`，JSON-RPC 2.0）：只读的版块 / 主题 / 楼层 / 搜索，见 [MCP.md](MCP.md)；开关/端口由 mcp-server 插件管理 |
-> 插件开发文档：[PLUGIN_API.md](PLUGIN_API.md) —— manifest（含 `permissions`）、ScreenSpec、action、API 与权限对照、示例与仓库结构。
+> 插件开发文档：[PLUGIN_API.md](PLUGIN_API.md) —— manifest（含 `permissions`）、ScreenSpec、action、`ctx.ui.open` 页面表、只读数据 API（帖子/私信/提醒/收藏/草稿/资料/签到/分类）、权限对照、示例与仓库结构。
 | 帖子缓存 | 打开过的帖子第 1 页写到本机（开关默认开、上限 200 条 LRU）；加载失败时回退并显示「来自缓存 · 时间」 |
 | 主题 | OS3 / OS4 双风格、动态取色、HyperOS 预测式返回；主题模式用示例应用的「预览卡片 + 跟随系统」 |
 

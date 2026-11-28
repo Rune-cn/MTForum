@@ -67,10 +67,10 @@ Android 类型、不引入网络库，也拿不到文件系统（沙箱见 §7�
 | id | 中文名 | 授予什么 | 影响哪些 ctx |
 |---|---|---|---|
 | `network` | 网络访问 | 通过 App 自己的会话 + 反爬通道发请求 | `ctx.http.*` |
-| `session` | 登录状态 | 读登录态、以你的身份访问论坛 | `ctx.forum.*`、`ctx.api.threads/search/boards/user` |
+| `session` | 登录状态 | 读登录态、以你的身份访问论坛 | `ctx.forum.*`、`ctx.api.threads/search/boards/user`、`ctx.api.messages/notices/favorites/drafts/profile/signin` |
 | `storage` | 本机数据 | 读写本机数据 | `ctx.storage.*`、`ctx.api.history/filter/cache` |
 | `image_host` | 图床 | 上传图片到 MT 图床 | `ctx.imageHost.*` |
-| `ui` | 界面操作 | 打开帖子页 / 弹确认 / 控制宿主功能 | `ctx.nav.*`、`ctx.confirm`、`ctx.api.mcp.*` |
+| `ui` | 界面操作 | 打开任意宿主页面 / 弹确认 / 控制宿主功能 | `ctx.nav.*`、`ctx.ui.*`、`ctx.confirm`、`ctx.api.mcp.*` |
 | `notify` | 通知 | 发通知 | `ctx.notify` |
 
 **授权时机**：安装按钮 → 宿主列出每条权限的中文名 + 一句解释 → 只有「同意并安装」才写入安装态，
@@ -220,8 +220,39 @@ Lua 数字写进 `id`/`key`/`actionId`/`rowId` 会被宿主自动转成字符串
 
 | API | 返回 | 说明 |
 |---|---|---|
-| `ctx.nav.openThread(tid, title?)` | true | 打开 App 内帖子页 |
+| `ctx.ui.open(page, args?)` | `{ok, message}` | 打开下表中的任意宿主页面；`page` 不合法 / 缺参数 / 当前没有打开的插件页时 `ok=false`，`message` 说明原因 |
+| `ctx.nav.openThread(tid, title?)` | true | 打开帖子页（等价 `ctx.ui.open("thread", {tid=…, title=…})`，保留给旧脚本） |
 | `ctx.confirm(message)` | bool | 弹确认框并阻塞等待（超过 10 s 按超时结束脚本；页面离开视为「否」） |
+
+#### 5.6.1 `ctx.ui.open` 的 page 取值
+
+| `page` | `args` | 打开的目标 |
+|---|---|---|
+| `home` | — | 主界面「论坛」页签（App 首页） |
+| `forum` | `fid`（必填）、`name` | 版块列表；`name` 是列表加载前顶栏先显示的标题 |
+| `thread` | `tid`（必填）、`title` | 帖子页；`title` 同上 |
+| `search` | `keyword`（必填） | 站内搜索结果页（空关键词会被拒绝） |
+| `messages` | — | 主界面「消息」页签（私信列表 + 提醒 tab） |
+| `notices` | — | 提醒页（系统提醒 / 坛友互动 / 我的帖子在同一页的 tab 里） |
+| `favorites` | — | 我的收藏 |
+| `drafts` | — | 草稿（站点草稿箱） |
+| `profile` | `uid`（必填）、`name` | 用户资料页；`name` 是加载前的兜底标题 |
+| `settings` | — | 主界面「设置」（偏好设置）页签 |
+| `login` | — | 登录页 |
+| `plugins` | — | 设置 → 插件（插件中心） |
+| `logs` | — | 插件运行日志 |
+| `boardManager` | — | 板块管理（原生页仍在；排序/隐藏语义见 §5.8 `boards.*`） |
+
+约定：
+
+- `args` 是普通 table，值可以是字符串或数字（数字会按字符串处理；`fid`/`tid`/`uid` 必须是正整数）。
+- **宿主只认上表**；`page` 非法、缺必填参数或参数不是正整数时**不会**发生跳转，返回 `{ok=false, message=…}`。
+- 主界面页签（`home`/`messages`/`settings`）不是路由：宿主会收起插件页并切到对应页签；其余页面是正常 push，
+  返回键回到插件页。
+- **没有 `mcp`**：App 内已无原生 MCP 页（控制面归 `mcp-server` 插件），需要控制服务时用 `ctx.api.mcp.*`，
+  不要再试图导航到那里。
+- `screen(ctx)` 或 `action(ctx,…)` 运行时才有页面可跳；`onRun` / `onAppStart` 里的 `ctx.ui.open` 会立即返回
+  `{ok=false, message="没有打开的插件页面，无法跳转"}`，不会静默成功。宿主等待页面确认最多 2.5 秒。
 
 ### 5.7 通知 — 权限 `notify`
 
@@ -278,9 +309,33 @@ Lua 数字写进 `id`/`key`/`actionId`/`rowId` 会被宿主自动转成字符串
 | `ctx.api.boards.list()` | `{ ok, message, boards = { {fid, name, hidden}, … } }`（用户排序，含隐藏板块） |
 | `ctx.api.boards.move(fid, position)` | bool（0 基目标位置；未知 fid 返回 `false`） |
 | `ctx.api.boards.setHidden(fid, hidden)` | bool |
+| `ctx.api.boards.categories(fid)` | `{ {typeId, name}, … }`（版块的主题分类；`typeId=nil` 是「全部」；无分类为空数组） |
 
 排序语义与「板块管理」页一致（`arrangeForums`）：用户排过的板块按用户顺序，服务器后加的板块留在
 服务器位置；隐藏只影响首页宫格与发帖板块选择器，深链仍能进入。
+
+**私信 / 提醒 / 收藏 / 草稿 — 权限 `session`（全部只读）**
+
+| API | 返回 | 说明 |
+|---|---|---|
+| `ctx.api.messages.list()` | `{ {uid, name, lastMessage, time, unread}, … }` | 私信会话列表；`unread` 目前恒为 `false`（站点列表页不打印未读标记，字段先留好） |
+| `ctx.api.messages.conversation(uid)` | `{ {fromMe, sender, time, text}, … }` | 一个会话的气泡，纯文本；**最多 30 条**（保留最新），单条**最多 1 000 字** |
+| `ctx.api.notices.list(kind)` | `{ {tid, title, time}, … }` | 提醒；`kind = system`（系统提醒）/ `interactive`（坛友互动）/ `myposts`（我的帖子，也接受 `mypost`）。`tid=0` 表示该行不指向帖子 |
+| `ctx.api.favorites.list()` | `{ {tid, title, time}, … }` | 我的收藏；`tid=0` 表示行里没有主题 id |
+| `ctx.api.drafts.list()` | `{ {tid, title, forum, time}, … }` | 站点草稿箱；`forum` 是版块名，缺省 `nil` |
+
+> 这些读法都要求登录：游客（站点回登录页）得到**空数组**，并在运行日志里留一行原因。它们不提供写入——
+> 发私信 / 收藏 / 存草稿都仍只在 App 自己的页面里做。
+
+**用户资料 / 签到 — 权限 `session`**
+
+| API | 返回 | 说明 |
+|---|---|---|
+| `ctx.api.profile.get(uid)` | `{uid, name, level, credits, posts, replies, following, followers, signature, message}` | 公开资料页；缺省字段是 **`nil`**（不伪造 0）；`message` 非空表示读取失败（如需要登录） |
+| `ctx.api.signin.status()` | `{signedIn, rank, days, message}` | 今日签到状态：`signedIn`=今天是否已签，`rank`=今日排名（未签为 0），`days`=**连续签到**天数，`message`=服务端原文/失败原因 |
+
+> `days` 是「连续签到」；累计签到不在这个形状里。签到动作仍是 `ctx.forum.signIn()`，签到后需要重新读
+> `signin.status()` 才能拿到新排名/天数（站点不返回数字，只能重新取页，见规则 28）。
 
 **用户 — 权限 `session`**
 
@@ -304,7 +359,9 @@ Lua 数字写进 `id`/`key`/`actionId`/`rowId` 会被宿主自动转成字符串
 | 情况 | 表现 |
 |---|---|
 | 缺少权限（表形 API） | `{ ok = false, message = "缺少权限 <id>（请在插件详情里授权）" }` |
-| 缺少权限（布尔 API） | `false`（`ctx.forum.isLoggedIn`、`ctx.confirm`、`ctx.notify`、`boards.move/setHidden`、`mcp.setPort`） |
+| 缺少权限（布尔 API） | `false`（`ctx.forum.isLoggedIn`、`ctx.confirm`、`ctx.notify`、`boards.move/setHidden`、`mcp.setPort`）；`ctx.ui.open` 被拒时仍返回表形 `{ok=false,…}` |
+| `ctx.ui.open` 的 `page` 非法 / 缺参数 / 没有打开的插件页 / 页面超过 2.5 s 未确认 | `{ ok = false, message = … }`（中文原因）；**不会**发生跳转 |
+| 数据 API 未登录或请求失败 | 空数组（`messages/notices/favorites/drafts/categories`）或空对象（`profile.get` 的 `message`、`signin.status` 的 `message` 带原因）；运行日志有一行失败原因 |
 | 脚本语法 / 运行时错误 | 页面「插件运行失败」+ 原因；日志里有 ERROR 行；App 不崩 |
 | 整段超时 | **10 秒**上限，超时中止并报「脚本执行超过 10 秒，已中止」 |
 | `screen` 返回坏表 | 解码失败 → 失败页 + 原因 |
@@ -392,6 +449,65 @@ end
 
 > 注意 `os` 在沙箱里是 `nil`，上面那行只是演示**不要**依赖它；时间请由宿主 API 提供。
 
+
+### 8.3 今日签到 + 打开收藏（导航 + 数据 API）
+
+```lua
+-- 需要权限：session（读签到/收藏、签到） + ui（打开页面）
+
+function screen(ctx)
+    local status = ctx.api.signin.status()
+    local favorites = ctx.api.favorites.list()
+    return {
+        title = "签到与收藏",
+        sections = {
+            {
+                kind = "text",
+                text = status.signedIn
+                    and ("今天已签到 · 连续 " .. tostring(status.days) .. " 天 · 今日排名 " .. tostring(status.rank))
+                    or "今天还没签到",
+            },
+            { kind = "text", text = "收藏共 " .. tostring(#favorites) .. " 条" },
+            {
+                kind = "actions",
+                buttons = {
+                    { id = "signin", label = "今日签到", primary = true },
+                    { id = "favorites", label = "打开收藏" },
+                },
+            },
+            { kind = "note", text = "签到后宿主会重新调用 screen(ctx)，排名与天数会自动刷新。" },
+        },
+    }
+end
+
+function action(ctx, id, data)
+    if id == "signin" then
+        local result = ctx.forum.signIn()
+        ctx.toast(result.message or (result.ok and "已签到" or "签到失败"))
+    elseif id == "favorites" then
+        local opened = ctx.ui.open("favorites")
+        if not opened.ok then
+            ctx.toast(opened.message or "打开收藏失败")
+        end
+    end
+end
+```
+
+清单：
+
+```json
+{
+  "id": "daily-signin",
+  "name": "签到与收藏",
+  "version": "1.0.0",
+  "description": "今日签到状态 + 一键打开收藏",
+  "script": "plugin.lua",
+  "permissions": ["session", "ui"]
+}
+```
+
+> `#favorites` 是 Lua 的长度运算符，`favorites` 是宿主返回的数组；签到后 `screen(ctx)` 会自动重跑，
+> 所以不要在 `action` 里缓存状态。
 ---
 
 ## 9. 仓库结构与 `plugins.json`

@@ -34,14 +34,21 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.rune.mt.forum.R
 import io.rune.mt.forum.data.plugin.PluginNavigation
+import io.rune.mt.forum.data.plugin.PluginOpenResult
 import io.rune.mt.forum.domain.plugui.Button as PluginButton
 import io.rune.mt.forum.domain.plugui.Field
 import io.rune.mt.forum.domain.plugui.FieldKind
+import io.rune.mt.forum.domain.plugui.PluginPages
 import io.rune.mt.forum.domain.plugui.Row as PluginRowSpec
 import io.rune.mt.forum.domain.plugui.Section
 import io.rune.mt.forum.domain.plugui.ScreenSpec
 import io.rune.mt.forum.ui.navigation.LocalNavigator
+import io.rune.mt.forum.ui.navigation.MAIN_PAGE_FORUM
+import io.rune.mt.forum.ui.navigation.MAIN_PAGE_MESSAGES
+import io.rune.mt.forum.ui.navigation.MAIN_PAGE_SETTINGS
+import io.rune.mt.forum.ui.navigation.Navigator
 import io.rune.mt.forum.ui.navigation.Route
+import io.rune.mt.forum.ui.page.main.settings.SettingsSharedViewModel
 import io.rune.mt.forum.ui.page.miuix.widgets.MiuixBackButton
 import io.rune.mt.forum.ui.page.miuix.widgets.MiuixConfirmDialog
 import io.rune.mt.forum.ui.page.miuix.widgets.MiuixHintTextField
@@ -74,6 +81,12 @@ fun PluginScreenPage(
     pluginId: String,
     enableBlur: Boolean,
     outerPadding: PaddingValues,
+    /**
+     * The shell's shared state, used only to select a bottom-bar tab for
+     * `ctx.ui.open("home"|"messages"|"settings")`. Null in previews/tests: the tab pages then
+     * answer `ok = false` instead of pretending to navigate.
+     */
+    sharedViewModel: SettingsSharedViewModel? = null,
     viewModel: PluginScreenViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -84,11 +97,23 @@ fun PluginScreenPage(
 
     LaunchedEffect(pluginId) { viewModel.load(pluginId) }
 
-    LaunchedEffect(viewModel) {
+    // The page is the **only** subscriber of the host bridge: it is where a page id becomes a
+    // `Route` (or a bottom-bar tab), and it acknowledges `ctx.ui.open` with an honest result.
+    LaunchedEffect(viewModel, sharedViewModel) {
         viewModel.navigation.collect { request ->
             when (request) {
                 is PluginNavigation.OpenThread ->
                     navigator.push(Route.ForumThread(tid = request.tid, title = request.title))
+
+                is PluginNavigation.Open ->
+                    request.result.complete(
+                        openPluginPage(
+                            page = request.page,
+                            args = request.args,
+                            navigator = navigator,
+                            sharedViewModel = sharedViewModel,
+                        ),
+                    )
             }
         }
     }
@@ -102,8 +127,14 @@ fun PluginScreenPage(
 
     // If the page leaves while `ctx.confirm` is waiting, answer "no" so the blocked Lua thread
     // is released instead of leaking until the process dies.
+    // Mark the screen live so `ctx.ui.open` knows a subscriber exists, and answer a pending
+    // `ctx.confirm` with "no" if the page leaves while the Lua thread is blocked on it.
     DisposableEffect(viewModel) {
-        onDispose { viewModel.resolveConfirm(false) }
+        viewModel.setScreenActive(true)
+        onDispose {
+            viewModel.setScreenActive(false)
+            viewModel.resolveConfirm(false)
+        }
     }
 
     val body = state.body
@@ -463,3 +494,117 @@ private fun FailedCard(reason: String, onRetry: () -> Unit) {
         }
     }
 }
+
+/**
+ * Maps one `ctx.ui.open(page, args?)` request to the real host page.
+ *
+ * This is the only conversion point: the data layer carries ids and plain strings, never a
+ * `Route` (rule 41). Shell tabs (home / messages / settings) are pager pages rather than routes, so
+ * they request the tab and collapse back to the shell; everything else is a normal push, keeping
+ * the plugin page underneath so back returns to it.
+ */
+private fun openPluginPage(
+    page: String,
+    args: Map<String, String>,
+    navigator: Navigator,
+    sharedViewModel: SettingsSharedViewModel?,
+): PluginOpenResult = when (page) {
+    PluginPages.HOME -> openMainTab(MAIN_PAGE_FORUM, navigator, sharedViewModel)
+    PluginPages.MESSAGES -> openMainTab(MAIN_PAGE_MESSAGES, navigator, sharedViewModel)
+    PluginPages.SETTINGS -> openMainTab(MAIN_PAGE_SETTINGS, navigator, sharedViewModel)
+
+    PluginPages.FORUM -> {
+        val fid = args["fid"]?.toIntOrNull() ?: 0
+        if (fid <= 0) {
+            PluginOpenResult(false, "fid 必须是正整数")
+        } else {
+            navigator.push(Route.ForumList(fid = fid, name = args["name"].orEmpty()))
+            PluginOpenResult(true)
+        }
+    }
+
+    PluginPages.THREAD -> {
+        val tid = args["tid"]?.toIntOrNull() ?: 0
+        if (tid <= 0) {
+            PluginOpenResult(false, "tid 必须是正整数")
+        } else {
+            navigator.push(Route.ForumThread(tid = tid, title = args["title"].orEmpty()))
+            PluginOpenResult(true)
+        }
+    }
+
+    PluginPages.SEARCH -> {
+        val keyword = args["keyword"].orEmpty()
+        if (keyword.isBlank()) {
+            PluginOpenResult(false, "keyword 不能为空")
+        } else {
+            navigator.push(Route.ForumSearch(keyword = keyword))
+            PluginOpenResult(true)
+        }
+    }
+
+    PluginPages.PROFILE -> {
+        val uid = args["uid"]?.toIntOrNull() ?: 0
+        if (uid <= 0) {
+            PluginOpenResult(false, "uid 必须是正整数")
+        } else {
+            navigator.push(Route.UserProfile(uid = uid, name = args["name"].orEmpty()))
+            PluginOpenResult(true)
+        }
+    }
+
+    PluginPages.NOTICES -> {
+        navigator.push(Route.Notices)
+        PluginOpenResult(true)
+    }
+
+    PluginPages.FAVORITES -> {
+        navigator.push(Route.Favorites)
+        PluginOpenResult(true)
+    }
+
+    PluginPages.DRAFTS -> {
+        navigator.push(Route.Drafts)
+        PluginOpenResult(true)
+    }
+
+    PluginPages.LOGIN -> {
+        navigator.push(Route.Login)
+        PluginOpenResult(true)
+    }
+
+    PluginPages.PLUGINS -> {
+        navigator.push(Route.Plugins)
+        PluginOpenResult(true)
+    }
+
+    PluginPages.LOGS -> {
+        navigator.push(Route.PluginLogs)
+        PluginOpenResult(true)
+    }
+
+    PluginPages.BOARD_MANAGER -> {
+        navigator.push(Route.BoardSettings)
+        PluginOpenResult(true)
+    }
+
+    else -> PluginOpenResult(false, "未知页面：$page")
+}
+
+/**
+ * Selects one bottom-bar tab of the main shell and collapses back to it.
+ *
+ * A tab is not a route: the shell owns `pendingMainPageIndex`, so a page without the shared
+ * ViewModel (a preview/test) answers honestly instead of silently doing nothing.
+ */
+private fun openMainTab(
+    index: Int,
+    navigator: Navigator,
+    sharedViewModel: SettingsSharedViewModel?,
+): PluginOpenResult {
+    val shell = sharedViewModel ?: return PluginOpenResult(false, "当前页面无法切换到主界面")
+    shell.requestMainPage(index)
+    navigator.navigateToDeepLink(Route.Main)
+    return PluginOpenResult(true)
+}
+

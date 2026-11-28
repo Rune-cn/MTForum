@@ -166,6 +166,9 @@ class PluginScreenViewModel(
     /** Answers the pending `ctx.confirm`. */
     fun resolveConfirm(confirmed: Boolean) = uiBridge.resolveConfirm(confirmed)
 
+    /** Marks this screen as the live `ctx.ui.open` subscriber for as long as it is composed. */
+    fun setScreenActive(active: Boolean) = uiBridge.setScreenActive(active)
+
     fun consumeMessage() {
         _state.update { it.copy(message = null) }
     }

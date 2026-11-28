@@ -10,6 +10,15 @@ package io.rune.mt.forum.ui.navigation
  */
 const val MAIN_PAGE_FORUM = 0
 
+/** Pager page of the 导读 tab (the shell's second bottom-bar item). */
+const val MAIN_PAGE_GUIDE = 1
+
+/** Pager page of the 消息 tab (private messages + 提醒 tabs). */
+const val MAIN_PAGE_MESSAGES = 2
+
+/** Pager page of the 设置 (偏好设置) tab. */
+const val MAIN_PAGE_SETTINGS = 3
+
 /**
  * Which page the shell's pager should open on.
  *

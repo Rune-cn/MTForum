@@ -138,6 +138,7 @@ val forumModule = module {
             // acw + parser, rules 1/3), the board preferences document (板块管理) and the MCP
             // controller/settings pair (rule 38 — a plugin writes the preference, never a socket).
             forum = get(),
+            draftService = get(),
             boardPreferences = get(),
             appSettings = get(),
             mcp = get(),

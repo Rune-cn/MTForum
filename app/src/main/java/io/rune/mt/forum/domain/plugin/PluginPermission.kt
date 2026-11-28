@@ -16,10 +16,10 @@ package io.rune.mt.forum.domain.plugin
  * | id | grants | gated `ctx` surface |
  * |---|---|---|
  * | `network` | 发起网络请求 | `ctx.http.get/postForm` |
- * | `session` | 读登录态、以登录身份访问论坛 | `ctx.forum.*`, `ctx.api.threads/search/boards/user` |
+ * | `session` | 读登录态、以登录身份访问论坛 | `ctx.forum.*`, `ctx.api.threads/search/boards/user/messages/notices/favorites/drafts/profile/signin` |
  * | `storage` | 读写本机数据 | `ctx.storage.*`, `ctx.api.history/filter/cache` |
  * | `image_host` | 上传图片到图床 | `ctx.imageHost.uploadBase64` |
- * | `ui` | 打开宿主页面、弹确认、控制宿主功能 | `ctx.nav.openThread`, `ctx.confirm`, `ctx.api.mcp.*` |
+ * | `ui` | 打开宿主页面、弹确认、控制宿主功能 | `ctx.nav.openThread`, `ctx.ui.open`, `ctx.confirm`, `ctx.api.mcp.*` |
  * | `notify` | 发通知 | `ctx.notify` |
  *
  * Chinese display names live in the data layer ([io.rune.mt.forum.data.plugin.PluginPermissionCatalog])

@@ -110,6 +110,35 @@ interface PluginUiApi {
     /** Hides / unhides [fid] on the home grid and in the board pickers. */
     suspend fun boardsSetHidden(fid: Int, hidden: Boolean): Boolean
 
+    // ---- 私信 / 提醒 / 收藏 / 草稿 / 资料 / 签到（session，全部只读） --------
+
+    /** The private-message conversation list (`home.php?mod=space&do=pm`). */
+    suspend fun messagesList(): kotlin.collections.List<PluginMessageRow>
+
+    /**
+     * One conversation with [uid]: at most [MAX_CONVERSATION_MESSAGES] bubbles, each flattened to
+     * plain text and capped at [MAX_CONVERSATION_CHARS] characters.
+     */
+    suspend fun messagesConversation(uid: Int): kotlin.collections.List<PluginMessageBubble>
+
+    /** One page of the 提醒 inbox; [kind] is `system` / `interactive` / `myposts`. */
+    suspend fun noticesList(kind: String): kotlin.collections.List<PluginNoticeRow>
+
+    /** The signed-in user's favourited threads. */
+    suspend fun favoritesList(): kotlin.collections.List<PluginFavoriteRow>
+
+    /** The signed-in user's **site** drafts (the composer's 保存草稿 store). */
+    suspend fun draftsList(): kotlin.collections.List<PluginDraftRow>
+
+    /** One user's public profile; on failure an empty shape whose `message` says why. */
+    suspend fun profileGet(uid: Int): PluginProfile
+
+    /** Today's 签到 state (already done / 今日排名 / 连续签到 / server wording). */
+    suspend fun signinStatus(): PluginSignInStatus
+
+    /** The 主题分类 strip of board [fid] (empty when the board has none). */
+    suspend fun boardsCategories(fid: Int): kotlin.collections.List<PluginBoardCategory>
+
     // ---- 用户（session） ----------------------------------------------------
 
     /** The signed-in account, or `{uid=0, name="", isLoggedIn=false}` for a guest. */
@@ -135,6 +164,12 @@ interface PluginUiApi {
 
         /** Character cap of one floor's plain text. */
         const val MAX_POST_CHARS = 4_000
+
+        /** Bubble cap of one `messages.conversation` result (newest kept). */
+        const val MAX_CONVERSATION_MESSAGES = 30
+
+        /** Character cap of one private-message bubble's plain text. */
+        const val MAX_CONVERSATION_CHARS = 1_000
     }
 }
 
@@ -254,4 +289,99 @@ data class PluginMcpStatus(
 data class PluginMcpTool(
     val name: String,
     val description: String,
+)
+
+// ---- 私信 / 提醒 / 收藏 / 草稿 / 资料 / 签到 / 分类 --------------------------
+
+/** One row of the private-message conversation list. */
+data class PluginMessageRow(
+    val uid: Int,
+    val name: String,
+    /** The site's last-message preview, plain text. */
+    val lastMessage: String = "",
+    /** The site's own relative time ("3 天前"); empty when absent. */
+    val time: String = "",
+    /**
+     * Unread emphasis. The live conversations page prints no unread marker, so this stays false
+     * until the site exposes one — it is a field, not a guess.
+     */
+    val unread: Boolean = false,
+)
+
+/** One private-message bubble, plain text only. */
+data class PluginMessageBubble(
+    /** True for a message the signed-in user sent (the right-aligned bubble). */
+    val fromMe: Boolean = false,
+    val sender: String = "",
+    val time: String = "",
+    val text: String = "",
+)
+
+/** One 提醒 row. */
+data class PluginNoticeRow(
+    /** Target thread id, or 0 when the notice does not link to a thread. */
+    val tid: Int = 0,
+    val title: String = "",
+    val time: String = "",
+)
+
+/** One favourited thread. */
+data class PluginFavoriteRow(
+    /** Target thread id, or 0 when the row carries none. */
+    val tid: Int = 0,
+    val title: String = "",
+    val time: String = "",
+)
+
+/** One site draft row. `forum` is the board name when the row prints one. */
+data class PluginDraftRow(
+    val tid: Int = 0,
+    val title: String = "",
+    val forum: String? = null,
+    val time: String = "",
+)
+
+/**
+ * One user's public profile, flattened to the numbers a plugin usually shows.
+ *
+ * Every counter is nullable on purpose: the site omits blocks for users that hide them, and a
+ * missing number must stay `nil` in Lua rather than render as a fake `0` (same rule the profile
+ * page follows). [message] is non-empty only when the read failed.
+ */
+data class PluginProfile(
+    val uid: Int = 0,
+    val name: String = "",
+    /** Rank badge as printed by the site (e.g. `Lv.4`). */
+    val level: String? = null,
+    /** 积分 */
+    val credits: Int? = null,
+    /** 帖子 / 主题 count. */
+    val posts: Int? = null,
+    /** 回复 count. */
+    val replies: Int? = null,
+    /** 关注 count. */
+    val following: Int? = null,
+    /** 粉丝 count. */
+    val followers: Int? = null,
+    /** 个人签名; null when the site prints its placeholder. */
+    val signature: String? = null,
+    val message: String = "",
+)
+
+/** Today's 签到 state as a plugin sees it. */
+data class PluginSignInStatus(
+    /** True when the page already shows 已签到 for today. */
+    val signedIn: Boolean = false,
+    /** 今日排名 (0 before the day's sign-in). */
+    val rank: Int = 0,
+    /** 连续签到 in days. */
+    val days: Int = 0,
+    /** The server's own wording after a sign-in, or the failure reason. */
+    val message: String = "",
+)
+
+/** One 主题分类 of a board; `typeId = null` is the 全部 entry. */
+data class PluginBoardCategory(
+    val typeId: Int? = null,
+    val name: String = "",
 )
