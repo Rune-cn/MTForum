@@ -96,7 +96,7 @@ fun ForumPluginPage(
 
     // 运行日志: severity floor + optional single-plugin filter, both local to the page.
     val pluginLogs by viewModel.pluginLogs.collectAsStateWithLifecycle()
-    val logLevel by viewModel.logLevel.collectAsStateWithLifecycle() ?: PluginLogLevel.INFO
+    val logLevel: PluginLogLevel by viewModel.logLevel.collectAsStateWithLifecycle()
     var logPlugin by remember { mutableStateOf<String?>(null) }
     val logPluginNames = remember(pluginLogs) { pluginLogs.map { it.pluginName }.filter { it.isNotBlank() }.distinct() }
     val filteredLogs = pluginLogs.filter { entry ->

@@ -423,8 +423,8 @@ class PluginRepositoryImpl(
         const val KEY_INSTALLED_NAME = "plugin_installed_v1"
         const val KEY_CONFIG_NAME = "plugin_repository_v1"
         const val KEY_RUNTIME_NAME = "plugin_runtime_v1"
-        const val KEY_LOG = "plugin_log_v1"
-        const val KEY_LOG_LEVEL = "plugin_log_level_v1"
+        const val KEY_LOG_NAME = "plugin_log_v1"
+        const val KEY_LOG_LEVEL_NAME = "plugin_log_level_v1"
         const val MAX_LOG_ENTRIES = 500
         const val MAX_CATALOG_PLUGINS = 200
         const val MAX_IMPORT_CHARS = 1_000_000
@@ -433,6 +433,8 @@ class PluginRepositoryImpl(
         const val USER_AGENT = "MTForum-Android"
 
         val KEY_INSTALLED = stringPreferencesKey(KEY_INSTALLED_NAME)
+        val KEY_LOG = stringPreferencesKey(KEY_LOG_NAME)
+        val KEY_LOG_LEVEL = stringPreferencesKey(KEY_LOG_LEVEL_NAME)
         val KEY_CONFIG = stringPreferencesKey(KEY_CONFIG_NAME)
         val KEY_RUNTIME = stringPreferencesKey(KEY_RUNTIME_NAME)
         val INSTALLED_SERIALIZER = MapSerializer(String.serializer(), InstalledPlugin.serializer())
