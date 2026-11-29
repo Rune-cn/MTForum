@@ -3264,3 +3264,46 @@ python tools/render_app_icon.py  → foreground safe-zone reach 30.60dp (< 33dp)
 - 新增 `McpServerPluginGateTest`（真 socket）：插件关 → 不监听；运行中把插件关掉 → socket 关闭。
 - CI 跑 `:app:testStableDebugUnitTest` + debug/release 打包。
 
+
+---
+
+## 41. 第十五轮：启动即崩的 `StackOverflowError`（Koin 循环依赖）（2026-11-29）
+
+真机日志：`java.lang.StackOverflowError: stack size 8188KB`，混淆栈里 `BeanDefinition.toString` /
+`InstanceFactory` / `Scope` / `KClassExtKt` 反复出现。用 `mapping.txt`（R8 产物，现在由 CI 上传）
+反混淆后确认：**Koin 解析闭环**。
+
+### 41.1 环是怎么形成的
+
+上一轮为了「插件关掉 = 功能关掉」，给 `McpServerControllerImpl` 加了一个 `pluginGate` 构造参数：
+
+```
+McpServerControllerImpl → PluginGate → PluginRepositoryImpl → PluginRunner
+   → PluginUiApiImpl → McpServerController ⇄ (回到起点)
+```
+
+`PluginUiApiImpl` 本来就持有 `mcp: McpServerController`（`api.mcp.*` 要用），而 `PluginGateImpl`
+原本在**构造时**就 `get()` 了 `PluginRepository`，于是解析任一端的链条都会绕回自己。Koin 没有环检测，
+只会一层层重新解析，最后把主线程栈打穿 —— 表现就是「装上就闪退」，且日志里全是 `toString`/`hashCode`
+（Koin 在 DEBUG 级记录 define 时会 `toString` 定义对象）。
+
+### 41.2 修法：早期解析改成「用的时候再解析」
+
+- `PluginGateImpl` 的构造参数改成 `repositoryProvider: () -> PluginRepository`，只在
+  `observeEnabled(...)` 被收集时才解析仓库。此时控制器已经建好，Koin 直接给缓存单例，环不存在。
+- DI：`single<PluginGate> { PluginGateImpl { get() } }`（延迟，注释写明原因，别改回直接 `get()`）。
+- `KoinGraphTest` 增加解析 `McpServerController` / `ForumThreadImageStore` / `ForumThreadCacheRepository`：
+  环会在测试里直接炸（StackOverflow），不再留给真机。
+
+### 41.3 崩溃页也顺手加固
+
+`StackOverflowError` 到达 `CrashHandler` 时，崩溃线程的栈几乎没剩，原地做格式化/写文件/启动 Activity
+可能再溢出一次 —— 结果就是「只有系统 FATAL 日志、没有崩溃页」。现在这些工作改在 `crash-report`
+线程（全新栈）里做，主线程 `CountDownLatch.await(6s)` 等它，然后照旧交给系统 handler 打 FATAL。
+
+### 41.4 验证
+
+- CI 跑 `:app:testStableDebugUnitTest`（含新增的 `KoinGraphTest` 解析）＋ debug/release 打包；
+  真机需机主确认冷启动不再闪退。
+- 以后读真机崩溃：`gh run download -n app-stable-mapping` 拿 `mapping.txt`，与同一 commit 的 APK 对应。
+

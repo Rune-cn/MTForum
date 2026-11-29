@@ -2,7 +2,10 @@
 package io.rune.mt.forum
 
 import android.app.Application
+import io.rune.mt.forum.core.image.ForumThreadImageStore
 import io.rune.mt.forum.di.init.appModules
+import io.rune.mt.forum.domain.mcp.McpServerController
+import io.rune.mt.forum.ui.page.forum.ForumThreadCacheRepository
 import io.rune.mt.forum.domain.forum.model.ImageHostGateway
 import io.rune.mt.forum.domain.forum.repository.ForumDraftRepository
 import io.rune.mt.forum.domain.forum.repository.ForumDraftService
@@ -78,6 +81,12 @@ class KoinGraphTest {
             "ForumDraftRepository" to runCatching { koin.get<ForumDraftRepository>() },
             "ForumSearchHistoryRepository" to runCatching { koin.get<ForumSearchHistoryRepository>() },
             "ImageHostGateway" to runCatching { koin.get<ImageHostGateway>() },
+            // The plugin graph is a **cycle risk** (2026-11-29: resolving the MCP controller from
+            // the plugin graph overflowed the main thread's stack). Resolving it here turns a
+            // device crash into a failing test.
+            "McpServerController" to runCatching { koin.get<McpServerController>() },
+            "ForumThreadImageStore" to runCatching { koin.get<ForumThreadImageStore>() },
+            "ForumThreadCacheRepository" to runCatching { koin.get<ForumThreadCacheRepository>() },
         )
         val failures = definitions.mapNotNull { (name, result) ->
             result.exceptionOrNull()?.let { error ->

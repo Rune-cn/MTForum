@@ -300,6 +300,11 @@ bash tools/build.sh :app:lintVitalStableRelease    # 改字符串后必跑
     带默认值/常量的构造参数要么用 `single<X> { X() }` 显式构造，要么把参数移到可注入的接口后面。
     `KoinGraphTest` 启动**真实** `appModules` 并解析所有屏幕级定义，任何“容器造不出来”的定义
     会在测试里失败——不要改成用 fake 模块替代它。
+    **构造期依赖不成环**：Koin 没有环检测，`A → B → C → A` 的解析会无限递归，真机表现为
+    `StackOverflowError`（2026-11-29 启动即崩：`McpServerController → PluginGate → PluginRepository
+    → PluginRunner → PluginUiApi → McpServerController`）。给一边加**延迟解析**（`provider: () -> X`，
+    在真正使用时才 `get()`），别让「服务 A 需要判断插件开关」把插件图整条拉进构造期。
+    新增会跨插件图/服务图的定义时，把它加进 `KoinGraphTest` 的解析清单（见 HANDOVER §41）。
 
 35. **对外分享文件只能给 `content://`，绝不能 `Uri.fromFile`**：API 24 起把 `file://` 放进
     `EXTRA_STREAM` 会抛 `FileUriExposedException`；再用 `runCatching` 吞掉，就成了「点了没反应」。

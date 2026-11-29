@@ -7,6 +7,8 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 import timber.log.Timber
 
@@ -29,6 +31,34 @@ object CrashHandler : Thread.UncaughtExceptionHandler {
     }
 
     override fun uncaughtException(t: Thread, e: Throwable) {
+        // A StackOverflowError arrives with almost no stack left on the failing thread, so every
+        // step below (stack string, date formatting, file IO) can overflow *again* and drag the
+        // crash screen down with it — the symptom is a bare FATAL trace and no 崩溃 screen. Record
+        // the crash on a fresh thread with a full stack and only wait for it here.
+        val recorded = CountDownLatch(1)
+        try {
+            Thread({
+                try {
+                    record(t, e)
+                } catch (_: Throwable) {
+                    // Reporting is best effort; the platform handler below still prints the trace.
+                } finally {
+                    recorded.countDown()
+                }
+            }, "crash-report").apply { isDaemon = true }.start()
+            // Cap the wait: an unkillable reporter thread must not hang the process.
+            recorded.await(6, TimeUnit.SECONDS)
+        } catch (_: Throwable) {
+        }
+
+        defaultHandler?.uncaughtException(t, e) ?: run {
+            Process.killProcess(Process.myPid())
+            exitProcess(1)
+        }
+    }
+
+    /** Writes the crash down and shows the crash screen; runs on a fresh thread (see above). */
+    private fun record(t: Thread, e: Throwable) {
         val stack = android.util.Log.getStackTraceString(e)
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
 
@@ -54,11 +84,6 @@ object CrashHandler : Thread.UncaughtExceptionHandler {
         try {
             Thread.sleep(400)
         } catch (_: InterruptedException) {
-        }
-
-        defaultHandler?.uncaughtException(t, e) ?: run {
-            Process.killProcess(Process.myPid())
-            exitProcess(1)
         }
     }
 

@@ -181,5 +181,9 @@ val forumModule = module {
             cookieJar = get(),
         )
     }
-    single<io.rune.mt.forum.domain.plugin.PluginGate> { PluginGateImpl(get()) }
+    // Deferred on purpose: resolving PluginRepository here would close the loop
+    // McpServerController → PluginGate → PluginRepository → PluginRunner → PluginUiApi →
+    // McpServerController, which Koin answers with an infinite resolve (StackOverflowError on the
+    // main thread). The gate only needs the repository when a flow is collected.
+    single<io.rune.mt.forum.domain.plugin.PluginGate> { PluginGateImpl { get() } }
 }
