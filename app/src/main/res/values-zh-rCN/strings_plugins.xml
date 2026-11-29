@@ -27,10 +27,7 @@
     <string name="plugin_log_empty">还没有日志，先运行一次插件。</string>
     <string name="plugin_log_lines_format">%1$d 行</string>
     <string name="plugin_source_title">插件仓库</string>
-    <string name="plugin_source_desc">存放 plugins.json 的 GitHub owner、仓库与分支</string>
-    <string name="plugin_source_owner_label">Owner</string>
-    <string name="plugin_source_repo_label">仓库</string>
-    <string name="plugin_source_branch_label">分支</string>
+    <string name="plugin_source_desc">存放 plugins.json 的 GitHub 仓库链接（owner/repo、完整 URL 或 /tree/分支 链接）</string>
     <string name="plugin_source_save">保存</string>
     <string name="plugin_catalog_error_format">远程清单不可用：%1$s</string>
     <string name="plugin_empty">还没有安装插件</string>

@@ -27,10 +27,7 @@
     <string name="plugin_log_empty">尚無日誌，先執行一次外掛。</string>
     <string name="plugin_log_lines_format">%1$d 行</string>
     <string name="plugin_source_title">外掛儲存庫</string>
-    <string name="plugin_source_desc">存放 plugins.json 的 GitHub owner、儲存庫與分支</string>
-    <string name="plugin_source_owner_label">Owner</string>
-    <string name="plugin_source_repo_label">儲存庫</string>
-    <string name="plugin_source_branch_label">分支</string>
+    <string name="plugin_source_desc">存放 plugins.json 的 GitHub 儲存庫連結（owner/repo、完整 URL 或 /tree/分支 連結）</string>
     <string name="plugin_source_save">儲存</string>
     <string name="plugin_catalog_error_format">遠端清單無法使用：%1$s</string>
     <string name="plugin_empty">還沒有安裝外掛</string>

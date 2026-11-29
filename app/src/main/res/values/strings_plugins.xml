@@ -34,10 +34,7 @@
     <string name="plugin_log_empty">No log yet — run a plugin first.</string>
     <string name="plugin_log_lines_format">%1$d lines</string>
     <string name="plugin_source_title">Plugin repository</string>
-    <string name="plugin_source_desc">The GitHub owner, repository and branch that hold plugins.json</string>
-    <string name="plugin_source_owner_label">Owner</string>
-    <string name="plugin_source_repo_label">Repository</string>
-    <string name="plugin_source_branch_label">Branch</string>
+    <string name="plugin_source_desc">GitHub link of the repository that holds plugins.json (owner/repo, a full URL, or a /tree/branch link)</string>
     <string name="plugin_source_save">Save</string>
     <string name="plugin_catalog_error_format">Remote list unavailable: %1$s</string>
     <string name="plugin_empty">No plugins installed</string>
