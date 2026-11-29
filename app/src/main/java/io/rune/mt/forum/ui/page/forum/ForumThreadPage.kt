@@ -119,6 +119,8 @@ fun ForumThreadPage(
     // 帖子缓存 is the thread-cache plugin's feature: with it off there is no 缓存此帖 entry and no
     // cache banner, so the menu never advertises something the app will refuse to do.
     val cacheEnabled by viewModel.cacheEnabled.collectAsStateWithLifecycle()
+    // 浏览历史 belongs to the thread-history plugin as well: with it off a visit is not recorded.
+    val historyEnabled by viewModel.historyEnabled.collectAsStateWithLifecycle()
     val navigator = LocalNavigator.current
     val chrome = rememberMiuixPageChrome(enableBlur)
     // OS4 frames content with a wider gutter; the shared chrome resolves the rest of the style.
@@ -202,8 +204,10 @@ fun ForumThreadPage(
     // Browsing history: one entry per tid, written only after the thread's first page actually
     // loaded (isLoading starts true, so a recomposition cannot fire it early, and a failed load
     // keeps the guard closed). Reopening the same tid only refreshes its timestamp in the store.
-    LaunchedEffect(tid, state.isLoading) {
+    LaunchedEffect(tid, state.isLoading, historyEnabled) {
         if (state.isLoading || state.error != null || state.posts.isEmpty()) return@LaunchedEffect
+        // Plugin off = feature off: do not write the history store behind the user's back.
+        if (!historyEnabled) return@LaunchedEffect
         try {
             threadHistory.record(
                 tid = tid,

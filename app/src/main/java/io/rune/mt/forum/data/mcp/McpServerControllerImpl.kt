@@ -2,6 +2,7 @@
 package io.rune.mt.forum.data.mcp
 
 import io.rune.mt.forum.domain.mcp.McpEndpoint
+import io.rune.mt.forum.domain.plugin.PluginGate
 import io.rune.mt.forum.domain.mcp.McpServerController
 import io.rune.mt.forum.domain.mcp.McpServerState
 import io.rune.mt.forum.domain.settings.repository.AppSettingsRepository
@@ -9,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -29,6 +31,11 @@ class McpServerControllerImpl(
     private val settingsRepository: AppSettingsRepository,
     private val dispatcher: McpJsonRpcDispatcher,
     private val scope: CoroutineScope,
+    /**
+     * The `mcp-server` plugin is the feature's control plane; with it uninstalled or switched off
+     * the socket must not keep listening even if the persisted switch is still on.
+     */
+    private val pluginGate: PluginGate = PluginGate.AlwaysOn,
 ) : McpServerController {
 
     private val _state = MutableStateFlow(McpServerState())
@@ -41,12 +48,16 @@ class McpServerControllerImpl(
         if (observer != null) return
         observer = scope.launch {
             try {
-                settingsRepository.preferencesFlow.collect { preferences ->
-                    reconcile(
-                        enabled = preferences.mcpServerEnabled,
-                        port = McpEndpoint.normalizePort(preferences.mcpServerPort),
-                    )
-                }
+                combine(
+                    settingsRepository.preferencesFlow,
+                    pluginGate.observeEnabled(PLUGIN_MCP_SERVER),
+                ) { preferences, pluginEnabled -> preferences to pluginEnabled }
+                    .collect { (preferences, pluginEnabled) ->
+                        reconcile(
+                            enabled = pluginEnabled && preferences.mcpServerEnabled,
+                            port = McpEndpoint.normalizePort(preferences.mcpServerPort),
+                        )
+                    }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
@@ -90,5 +101,8 @@ class McpServerControllerImpl(
 
     private companion object {
         const val TAG = "McpServer"
+
+        /** Plugin that owns 设置 → MCP 服务（开关/端口/工具清单）。 */
+        const val PLUGIN_MCP_SERVER = "mcp-server"
     }
 }

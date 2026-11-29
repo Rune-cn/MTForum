@@ -189,6 +189,9 @@ private const val PLUGIN_BOARD_MANAGER = "board-manager"
 /** 「thread-cache」 owns 帖子缓存 — 自动页 1 副本、整帖缓存（含图）与清空都归它。 */
 private const val PLUGIN_THREAD_CACHE = "thread-cache"
 
+/** 「thread-history」 owns 浏览历史 — 帖子页的访问记录只在它启用时写入。 */
+private const val PLUGIN_THREAD_HISTORY = "thread-history"
+
 class ForumViewModel(
     private val repository: ForumRepository,
     private val drafts: ForumDraftRepository,
@@ -238,6 +241,10 @@ class ForumViewModel(
      */
     private val _cacheEnabled = MutableStateFlow(true)
     val cacheEnabled: StateFlow<Boolean> = _cacheEnabled.asStateFlow()
+
+    /** Whether the `thread-history` plugin is on; off means a visit must not be recorded. */
+    private val _historyEnabled = MutableStateFlow(true)
+    val historyEnabled: StateFlow<Boolean> = _historyEnabled.asStateFlow()
 
     // ---- Comment filter runtime ------------------------------------------
     /** Settings + a matcher compiled once per revision (never per row). */
@@ -314,6 +321,11 @@ class ForumViewModel(
         }
         // 帖子缓存 belongs to the thread-cache plugin: nothing reads, writes or offers it while
         // the plugin is off (see _cacheEnabled).
+        // 浏览历史 is the thread-history plugin's store: no visit is recorded while it is off (the
+        // same rule as 帖子缓存 — a disabled plugin must not keep writing its data).
+        viewModelScope.launch {
+            pluginGate.observeEnabled(PLUGIN_THREAD_HISTORY).collect { _historyEnabled.value = it }
+        }
         viewModelScope.launch {
             pluginGate.observeEnabled(PLUGIN_THREAD_CACHE).collect { enabled ->
                 _cacheEnabled.value = enabled

@@ -38,6 +38,7 @@ val mcpModule = module {
             settingsRepository = get(),
             dispatcher = get(),
             scope = get(named("AppScope")),
+            pluginGate = get(),
         )
     }
 }

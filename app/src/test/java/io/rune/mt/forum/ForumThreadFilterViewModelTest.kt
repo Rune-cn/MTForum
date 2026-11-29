@@ -204,6 +204,17 @@ class ForumThreadFilterViewModelTest {
     }
 
     @Test
+    fun `history recording follows the thread-history plugin`() = runTest(dispatcher.scheduler) {
+        val off = viewModel(gate = gate(false))
+        advanceUntilIdle()
+        assertEquals("a disabled history plugin must not record visits", false, off.historyEnabled.value)
+
+        val on = viewModel(gate = gate(true))
+        advanceUntilIdle()
+        assertTrue(on.historyEnabled.value)
+    }
+
+    @Test
     fun `the page-1 copy is written while the plugin is on`() = runTest(dispatcher.scheduler) {
         val cache = RecordingThreadCache()
         val vm = viewModel(cache = cache, gate = gate(true))

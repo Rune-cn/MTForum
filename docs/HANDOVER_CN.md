@@ -3251,10 +3251,16 @@ python tools/render_app_icon.py  → foreground safe-zone reach 30.60dp (< 33dp)
 - 帖子页：`threadActions` 改成 `buildList { … if (cacheEnabled) add(缓存此帖) … }`，横幅也用
   `takeIf { cacheEnabled }`；插件关掉时菜单里根本没有这一项（不再「先显示再拒绝」）。
 - 默认值仍为 `true`（`PluginGate.AlwaysOn`），预览与单测不受影响。
+- **同类漏洞一起补**（都是「插件关了，功能还在」）：
+  - 浏览历史：`ForumViewModel.historyEnabled` ← `observeEnabled("thread-history")`，帖子页的
+    `threadHistory.record(...)` 在插件关掉时不写（访问记录是该插件的存储，不是 App 的）。
+  - MCP：`McpServerControllerImpl` 把 `preferencesFlow` 与 `observeEnabled("mcp-server")` `combine`，
+    插件卸载/关掉时**关闭回环 socket**，即使持久化开关还写着「开」；重新启用后按开关重新绑定。
 
 ### 40.3 验证
 
 - 新增单测（`ForumThreadFilterViewModelTest`）：插件关 → 打开帖子**不写缓存**、`cacheWholeThread()` 只提示不写；
-  插件开 → 页 1 仍照常写。
+  插件开 → 页 1 仍照常写；同一文件还钉住 `historyEnabled` 跟随 `thread-history` 开关。
+- 新增 `McpServerPluginGateTest`（真 socket）：插件关 → 不监听；运行中把插件关掉 → socket 关闭。
 - CI 跑 `:app:testStableDebugUnitTest` + debug/release 打包。
 
