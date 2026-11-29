@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Article
@@ -41,6 +42,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,12 +51,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.rune.mt.forum.R
 import io.rune.mt.forum.data.plugin.PluginPermissionCatalog
 import io.rune.mt.forum.domain.plugin.PluginManifest
+import io.rune.mt.forum.domain.plugin.PluginRepositoryConfig
 import io.rune.mt.forum.domain.plugin.PluginPermissions
 import io.rune.mt.forum.ui.navigation.LocalNavigator
 import io.rune.mt.forum.ui.navigation.Route
 import io.rune.mt.forum.ui.page.miuix.widgets.MiuixBackButton
 import io.rune.mt.forum.ui.page.miuix.widgets.MiuixConfirmDialog
-import io.rune.mt.forum.ui.page.miuix.widgets.MiuixHintTextField
+import io.rune.mt.forum.ui.page.miuix.widgets.MiuixInputTextField
 import io.rune.mt.forum.ui.page.miuix.widgets.MiuixPageScaffold
 import io.rune.mt.forum.ui.page.miuix.widgets.MiuixStyleDialog
 import io.rune.mt.forum.ui.page.miuix.widgets.MiuixTopBarIconButton
@@ -255,11 +259,32 @@ fun ForumPluginPage(
                         fontSize = 11.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
-                    Spacer(Modifier.height(8.dp))
-                    MiuixHintTextField(
+                    Spacer(Modifier.height(10.dp))
+                    // A link is long: the label sits above a left-aligned, wrapping field, and the
+                    // whole box takes the caret on tap (an empty right-aligned row was untappable).
+                    MiuixInputTextField(
                         value = repoUrl,
                         onValueChange = { repoUrl = it },
                         labelText = stringResource(R.string.plugin_source_url_label),
+                        hintText = stringResource(R.string.plugin_source_url_hint),
+                        maxLines = 3,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done,
+                        ),
+                        testTag = "plugin_repo_url",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    // What the next refresh will actually request: proves the paste parsed into
+                    // owner/repo/branch without the user having to guess.
+                    Text(
+                        text = stringResource(
+                            R.string.plugin_source_effective_format,
+                            PluginRepositoryConfig.fromUrl(repoUrl)?.manifestUrl
+                                ?: stringResource(R.string.plugin_source_url_invalid),
+                        ),
+                        fontSize = 10.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
                     Spacer(Modifier.height(10.dp))
                     Button(

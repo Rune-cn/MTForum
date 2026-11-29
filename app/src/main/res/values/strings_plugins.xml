@@ -100,4 +100,8 @@
     <string name="plugin_install_permissions_message">They take effect as soon as the plugin is installed. You can revoke any of them later in its details.</string>
     <string name="plugin_install_consent_action">Agree and install</string>
     <string name="plugin_source_url_label">Repository URL (https://github.com/owner/repo)</string>
+
+    <string name="plugin_source_url_hint">https://github.com/owner/repo</string>
+    <string name="plugin_source_effective_format">Next refresh: %1$s</string>
+    <string name="plugin_source_url_invalid">not recognised yet (owner/repo works too)</string>
 </resources>

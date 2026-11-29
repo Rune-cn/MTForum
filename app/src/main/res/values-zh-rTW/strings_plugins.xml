@@ -93,4 +93,8 @@
     <string name="plugin_install_permissions_message">安裝後立即生效；之後可以隨時在外掛詳情裡撤銷。</string>
     <string name="plugin_install_consent_action">同意並安裝</string>
     <string name="plugin_source_url_label">儲存庫網址（https://github.com/owner/repo）</string>
+
+    <string name="plugin_source_url_hint">https://github.com/owner/repo</string>
+    <string name="plugin_source_effective_format">下次重新整理將請求：%1$s</string>
+    <string name="plugin_source_url_invalid">還辨識不出來（也可以直接填 owner/repo）</string>
 </resources>
