@@ -6,6 +6,8 @@ import android.content.Context
 
 import android.app.Application
 import coil3.SingletonImageLoader
+import io.rune.mt.forum.core.image.ForumThreadImageStore
+import io.rune.mt.forum.core.image.ThreadImageFiles
 import io.rune.mt.forum.core.image.buildForumImageLoader
 import android.os.Build
 import com.kieronquinn.monetcompat.core.MonetCompat
@@ -41,6 +43,7 @@ class App : Application(), KoinComponent {
     private val forumCookieJar by inject<ForumCookieJar>()
     private val mcpServerController by inject<McpServerController>()
     private val pluginRepository by inject<PluginRepository>()
+    private val threadImageStore by inject<ForumThreadImageStore>()
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LocaleManager.wrap(newBase))
@@ -85,6 +88,10 @@ class App : Application(), KoinComponent {
         // no image request can race the setup.
         val sessionJar = forumCookieJar
         SingletonImageLoader.setSafe { ctx -> buildForumImageLoader(ctx, sessionJar) }
+
+        // 缓存此帖's pictures: the renderer asks this handle before Coil sees a URL, so a thread
+        // cached with its images opens (and zooms) with no connection. Unset state = plain URL.
+        ThreadImageFiles.store = threadImageStore
 
         val restoreJob = restoreForumSession()
 

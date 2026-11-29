@@ -4,6 +4,7 @@ package io.rune.mt.forum.ui.page.forum
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.rune.mt.forum.R
+import io.rune.mt.forum.core.image.ForumThreadImageStore
 import io.rune.mt.forum.domain.forum.model.DraftActionResult
 import io.rune.mt.forum.domain.forum.filter.CommentFilterMatcher
 import io.rune.mt.forum.domain.forum.model.CommentFilterSettings
@@ -130,9 +131,30 @@ data class ForumThreadState(
      * may be stale (帖子缓存, see [ForumThreadCacheRepository]).
      */
     val cachedAt: Long? = null,
+    /** Floor pages inside that cached copy (1 = the automatic page-1 copy). */
+    val cachedPages: Int = 0,
+    /** Pictures the cached copy already has on disk. */
+    val cachedImages: Int = 0,
+    /** Progress of a running 缓存此帖 job, or `null` when nothing is being cached. */
+    val cacheProgress: ThreadCacheProgress? = null,
 ) {
     val canLoadMore: Boolean get() = page < totalPages
 }
+
+/**
+ * Progress of 缓存此帖 — the user-requested copy of the **whole** thread, pictures included.
+ *
+ * Two phases share one row so the page never has to explain a second kind of progress: floors are
+ * fetched page by page ([page]/[totalPages]), then every picture URL found in those floors is
+ * downloaded ([imagesDone]/[imagesTotal]). Both counts are live state, not a spinner, because
+ * caching a 40-page thread takes real time and the user may cancel it.
+ */
+data class ThreadCacheProgress(
+    val page: Int = 0,
+    val totalPages: Int = 0,
+    val imagesDone: Int = 0,
+    val imagesTotal: Int = 0,
+)
 
 /**
  * What the thread page actually renders after the comment filter is applied.
@@ -179,6 +201,10 @@ class ForumViewModel(
      * Context; the production graph registers the files-backed one.
      */
     private val threadCache: ForumThreadCacheRepository = NoopForumThreadCacheRepository,
+    /**
+     * The image half of 帖子缓存 (缓存此帖). `null` in previews/tests keeps the text-only path.
+     */
+    private val threadImages: ForumThreadImageStore? = null,
     /**
      * Whether the feature that owns a store is actually enabled as a plugin.
      *
@@ -980,6 +1006,8 @@ class ForumViewModel(
                         recommendCount = detail.recommendCount,
                         // Live floors: no banner, whatever the previous attempt showed.
                         cachedAt = null,
+                        cachedPages = 0,
+                        cachedImages = 0,
                     )
                 }
                 // Only page 1 is cached (the OP + the first page of floors): a cached copy that
@@ -1022,6 +1050,8 @@ class ForumViewModel(
                             isAppending = false,
                             posts = cached.posts,
                             cachedAt = cached.savedAt,
+                            cachedPages = cached.pages,
+                            cachedImages = cached.images,
                             error = null,
                         )
                     }
@@ -1058,6 +1088,119 @@ class ForumViewModel(
         } catch (error: Exception) {
             Timber.tag(TAG).w(error, "thread %d not cached", detail.tid)
         }
+    }
+
+    /** The running 缓存此帖 job; one at a time, and cancelled with the screen. */
+    private var cacheJob: Job? = null
+
+    /**
+     * 缓存此帖: copies **every floor page** and **every picture** of the open thread to this device,
+     * so the thread still reads and still shows its images with no connection.
+     *
+     * The automatic page-1 copy ([cacheThread]) is a side effect of reading; this one is an
+     * explicit request, so it reports live progress ([ThreadCacheProgress]) and can be cancelled.
+     * Pictures are downloaded through [ForumThreadImageStore] (cookie-gated attachment URLs
+     * included) and the floors are written as one document holding all pages.
+     */
+    fun cacheWholeThread() {
+        val current = _threadState.value
+        val tid = current.tid
+        if (tid <= 0 || current.isLoading) {
+            _actionMessage.value = "帖子尚未加载完成"
+            return
+        }
+        if (cacheJob?.isActive == true) return
+        val images = threadImages
+        cacheJob = viewModelScope.launch {
+            var pages = current.totalPages.coerceAtLeast(1)
+            val posts = ArrayList<ForumPost>()
+            var title = current.title
+            var forumName = current.forumName
+            _threadState.update {
+                it.copy(cacheProgress = ThreadCacheProgress(page = 0, totalPages = pages))
+            }
+            try {
+                for (pageNumber in 1..pages) {
+                    val detail = repository.getThreadDetail(tid, pageNumber)
+                    // The first page carries the authoritative page count and the title/board.
+                    if (pageNumber == 1) {
+                        pages = detail.totalPages.coerceAtLeast(1)
+                        title = detail.title.ifBlank { title }
+                        forumName = detail.forumName ?: forumName
+                    }
+                    posts += detail.posts
+                    _threadState.update {
+                        it.copy(cacheProgress = ThreadCacheProgress(page = pageNumber, totalPages = pages))
+                    }
+                }
+                val urls = imageUrlsOf(posts)
+                val saved = if (images == null || urls.isEmpty()) {
+                    0
+                } else {
+                    images.save(urls) { done, total ->
+                        _threadState.update {
+                            it.copy(
+                                cacheProgress = ThreadCacheProgress(
+                                    page = pages,
+                                    totalPages = pages,
+                                    imagesDone = done,
+                                    imagesTotal = total,
+                                ),
+                            )
+                        }
+                    }
+                }
+                threadCache.write(
+                    tid = tid,
+                    title = title,
+                    forumName = forumName,
+                    posts = posts,
+                    pages = pages,
+                    images = saved,
+                )
+                // The picture directory has its own budget; trimming here keeps it bounded without
+                // a background worker for a feature the user asks for by hand.
+                images?.trim()
+                Timber.tag(TAG).i("cache whole thread %d ok pages=%d images=%d", tid, pages, saved)
+                _actionMessage.value = "已缓存 " + pages + " 页 · " + saved + " 张图片"
+            } catch (cancellation: CancellationException) {
+                _actionMessage.value = "已取消缓存"
+                throw cancellation
+            } catch (error: Exception) {
+                Timber.tag(TAG).w(error, "cache whole thread %d failed", tid)
+                _actionMessage.value = "缓存失败：" + (error.message ?: "未知错误")
+            } finally {
+                _threadState.update { it.copy(cacheProgress = null) }
+            }
+        }
+    }
+
+    /** Stops a running 缓存此帖 job; the partial copy is not written. */
+    fun cancelCacheWholeThread() {
+        cacheJob?.cancel()
+    }
+
+    /**
+     * Every picture URL the floors actually render.
+     *
+     * It walks the parsed body blocks instead of regexing the HTML, so the URLs are the same final
+     * ones the renderer asks Coil for (rule 13's lazy-load resolution lives in the parser), quoted
+     * pictures included. Site smilies are skipped: they are static, tiny and shared, so shipping
+     * them into every thread's cache would only inflate the budget.
+     */
+    private fun imageUrlsOf(posts: List<ForumPost>): List<String> {
+        val urls = LinkedHashSet<String>()
+        fun collect(blocks: List<ForumBodyBlock>) {
+            blocks.forEach { block ->
+                when (block) {
+                    is ForumBodyBlock.Picture -> urls += block.url
+                    is ForumBodyBlock.Quote -> collect(block.children)
+                    else -> Unit
+                }
+            }
+        }
+        posts.forEach { post -> collect(ForumBodyParser.parse(post.contentHtml)) }
+        return urls.filter { it.startsWith("http://") || it.startsWith("https://") }
     }
 
     /** The cached copy of [tid], or `null` when the cache is off / empty / unreadable. */

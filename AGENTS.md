@@ -419,8 +419,18 @@ bash tools/build.sh :app:lintVitalStableRelease    # 改字符串后必跑
       超过 10s 会按超时处理（已知限制）。
     - 远程清单仍只有 `plugins.json`（raw.githubusercontent，owner/repo/branch 存 settings DataStore）；
       失败（离线/404/坏 JSON/15s callTimeout）只在页面顶部给一行原因。安装态存整份 manifest
-      （`plugin_installed_v1`），本地安装把脚本文本复制进来，绝不引用外部文件。帖子缓存本身仍由
-      `ForumViewModel.loadThreadPage` 写入（只第 1 页、上限 200、LRU、开关）——插件只负责查看/清空/开关。
+      （`plugin_installed_v1`），本地安装把脚本文本复制进来，绝不引用外部文件。帖子缓存仍由
+      `ForumViewModel.loadThreadPage` 写入第 1 页（上限 200、LRU、开关），**读/清空/开关归插件**；
+      帖子菜单「缓存此帖（含图）」是用户主动的**整帖**缓存：`ForumViewModel.cacheWholeThread()` 逐页抓完
+      所有楼层、经 `ForumThreadImageStore` 下完正文图片，再写成同一个 `<tid>.json`（`pages`/`images`
+      记录规模）。页 1 的自动写**不得**覆盖已有整帖副本（仓库按 index 里 `pages>1` 跳过），
+      图片目录 512MB 预算、最旧先清。
+
+42. **输入框只有两种形态，长文本不许塞进设置行**：`ui/page/miuix/widgets/MiuixTextField.kt` 里
+    `MiuixHintTextField` 是「标签在左、值右对齐单行」的设置行，**整行必须是点击区**（空值时文本域
+    会缩成几个 dp，行级 `clickable` + `focusRequester` 才能打字）；**链接 / 关键词 / 路径这类长文本
+    一律用 `MiuixInputTextField`**（标签在上、左对齐、可换行、支持 hint），并在下面回显派生结果
+    （例如「下次刷新将请求：<manifest URL>」）。真机反馈「插件仓库填不进去」就是右对齐空值行点不到光标。
 
 ### 插件权限与日志（规则 41 续）
 

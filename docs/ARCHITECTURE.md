@@ -69,6 +69,8 @@ app/src/main/java/io/rune/mt/forum/
 ├── core/
 │   ├── image/ForumImageLoader.kt     Coil 配置（CDN：UA+Referer；站点附件：会话 Cookie+acw；coil-gif；
 │   │                                  组件全显式注册 + serviceLoaderEnabled(false)，debug/release 一致）
+│   │   ForumThreadImageStore.kt      缓存此帖的图片：按 URL 的 SHA-1 存 filesDir/thread_cache/images，
+│   │                                  512MB 预算、最旧先清；ThreadImageFiles.model(url) 让渲染优先给本地文件
 │   ├── crash/ · i18n/ · device/ · env/ · reflection/
 ├── ui/
 │   ├── navigation/
@@ -98,7 +100,8 @@ app/src/main/java/io/rune/mt/forum/
 │   │   │   ├── ForumSignInViewModel.kt 签到页状态 + 签到结果（CDATA 文案）
 │   │   │   ├── ForumViewModel.kt     VM + 各页面 State（含 threadDisplay 评论过滤 + homeBoards 板块排序
 │   │   │   │                          + 帖子缓存的写入/失败回退 cachedAt）
-│   │   │   ├── ForumThreadCache.kt   帖子缓存：filesDir/thread_cache/<tid>.json + index.json（开关 + LRU，上限 200）
+│   │   │   ├── ForumThreadCache.kt   帖子缓存：filesDir/thread_cache/<tid>.json + index.json（开关 + LRU，上限 200；
+│   │   │   │                          缓存此帖时一个文档装下全部页，pages/images 记录页数与图数）
 │   │   │   ├── ForumThreadCachePage.kt / ViewModel  帖子缓存原生页（占用/条目数/开关/清空；保留，不再从插件进入）
 │   │   │   ├── ForumCommentFilterViewModel.kt  评论屏蔽设置页 VM
 │   │   │   ├── ForumBoardSettingsViewModel.kt  板块顺序/隐藏设置页 VM

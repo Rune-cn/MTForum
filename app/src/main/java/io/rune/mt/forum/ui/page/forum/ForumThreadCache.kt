@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.rune.mt.forum.ui.page.forum
 
+import io.rune.mt.forum.core.image.ForumThreadImageStore
 import io.rune.mt.forum.domain.forum.model.ForumPost
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -48,7 +49,7 @@ data class CachedThreadPost(
     val isOp: Boolean = false,
 )
 
-/** One cached thread: what the thread page needs to render page 1 again. */
+/** One cached thread: what the thread page needs to render every cached floor again. */
 @Serializable
 data class CachedThread(
     val tid: Int,
@@ -57,6 +58,10 @@ data class CachedThread(
     /** Wall-clock time of the write; the banner shows it as "来自缓存 · 时间". */
     val savedAt: Long = 0L,
     val posts: List<CachedThreadPost> = emptyList(),
+    /** How many floor pages this document holds (1 for the automatic page-1 copy). */
+    val pages: Int = 1,
+    /** How many pictures 缓存此帖 downloaded into the image store for this thread. */
+    val images: Int = 0,
 )
 
 /** [CachedThread] mapped back to the domain model the thread page already renders. */
@@ -66,6 +71,8 @@ data class CachedThreadSnapshot(
     val forumName: String?,
     val savedAt: Long,
     val posts: List<ForumPost>,
+    val pages: Int = 1,
+    val images: Int = 0,
 )
 
 /** One row of the LRU index, newest first. */
@@ -75,6 +82,10 @@ data class ThreadCacheIndexEntry(
     val title: String = "",
     val savedAt: Long = 0L,
     val bytes: Long = 0L,
+    /** Floor pages inside this document: >1 means 缓存此帖 stored the whole thread. */
+    val pages: Int = 1,
+    /** Pictures downloaded for it; the files live in the shared image store. */
+    val images: Int = 0,
 )
 
 /** The cache's own document: the switch plus the LRU order. */
@@ -109,8 +120,18 @@ interface ForumThreadCacheRepository {
     /** Deletes every cached document; the switch is left as it is. */
     suspend fun clear()
 
-    /** Stores page 1 of [tid]; a no-op while the cache is off or the list is empty. */
-    suspend fun write(tid: Int, title: String, forumName: String?, posts: List<ForumPost>)
+    /**
+     * Stores [posts] of [tid]: page 1 automatically after a load, or every page when the user asked
+     * for 缓存此帖. A no-op while the cache is off or the list is empty.
+     */
+    suspend fun write(
+        tid: Int,
+        title: String,
+        forumName: String?,
+        posts: List<ForumPost>,
+        pages: Int = 1,
+        images: Int = 0,
+    )
 
     /** Reads back a cached thread (and touches its LRU position), or `null` when absent/off. */
     suspend fun read(tid: Int): CachedThreadSnapshot?
@@ -130,8 +151,14 @@ object NoopForumThreadCacheRepository : ForumThreadCacheRepository {
 
     override suspend fun clear() = Unit
 
-    override suspend fun write(tid: Int, title: String, forumName: String?, posts: List<ForumPost>) =
-        Unit
+    override suspend fun write(
+        tid: Int,
+        title: String,
+        forumName: String?,
+        posts: List<ForumPost>,
+        pages: Int,
+        images: Int,
+    ) = Unit
 
     override suspend fun read(tid: Int): CachedThreadSnapshot? = null
 }
@@ -148,6 +175,11 @@ class ForumThreadCacheRepositoryImpl(
     private val json: Json,
     private val clock: () -> Long = System::currentTimeMillis,
     private val limit: Int = ForumThreadCacheRepository.MAX_CACHED_THREADS,
+    /**
+     * Pictures stored by 缓存此帖. 清空 must take them with the documents: the page's 占用 readout
+     * and the user's "clear it" intent are about the whole feature, not just the JSON files.
+     */
+    private val images: ForumThreadImageStore? = null,
 ) : ForumThreadCacheRepository {
 
     /** One process, one writer: the index is a read-modify-write document. */
@@ -186,6 +218,7 @@ class ForumThreadCacheRepositoryImpl(
                 ?.forEach { it.delete() }
             writeIndex(index.copy(entries = emptyList()))
         }
+        images?.clear()
         Unit
     }
 
@@ -194,18 +227,26 @@ class ForumThreadCacheRepositoryImpl(
         title: String,
         forumName: String?,
         posts: List<ForumPost>,
+        pages: Int,
+        images: Int,
     ) = withContext(Dispatchers.IO) {
         if (tid <= 0 || posts.isEmpty()) return@withContext
         synchronized(lock) {
             val index = readIndex()
             // Off = no write. The switch is checked on the same document the read path uses.
             if (!index.enabled) return@synchronized
+            // A full 缓存此帖 copy must not be replaced by the automatic page-1 write that happens
+            // on every open: the user asked for the whole thread, so keep it until they cache again.
+            val previousEntry = index.entries.firstOrNull { it.tid == tid }
+            if (pages <= 1 && (previousEntry?.pages ?: 0) > 1) return@synchronized
             val document = CachedThread(
                 tid = tid,
                 title = title.trim(),
                 forumName = forumName?.trim()?.takeIf { it.isNotEmpty() },
                 savedAt = clock(),
                 posts = posts.map { it.toCached() },
+                pages = pages.coerceAtLeast(1),
+                images = images.coerceAtLeast(0),
             )
             val text = runCatching {
                 json.encodeToString(CachedThread.serializer(), document)
@@ -223,6 +264,8 @@ class ForumThreadCacheRepositoryImpl(
                 title = document.title,
                 savedAt = document.savedAt,
                 bytes = text.toByteArray().size.toLong(),
+                pages = document.pages,
+                images = document.images,
             )
             val previous = index.entries
             val kept = (listOf(entry) + previous.filterNot { it.tid == tid })
@@ -264,6 +307,8 @@ class ForumThreadCacheRepositoryImpl(
                 forumName = document.forumName,
                 savedAt = document.savedAt,
                 posts = document.posts.map { it.toPost() },
+                pages = document.pages.coerceAtLeast(1),
+                images = document.images.coerceAtLeast(0),
             )
         }
     }

@@ -3134,3 +3134,58 @@ python tools/render_app_icon.py  → foreground safe-zone reach 30.60dp (< 33dp)
   [PLUGIN_API.md](PLUGIN_API.md)。
 - **MCP 迁移**：新插件包 `mcp-server`（状态/端口/开关/工具清单，走 `ctx.api.mcp.*`）；App 内 MCP 原生设置页
   不再有入口，服务本体仍由 `McpServerController` 运行，只是控制面归插件。
+
+---
+
+## 38. 第十二轮：插件仓库输入框 + 「缓存此帖（含图）」（2026-11-29）
+
+机主两条反馈：「插件仓库填不进去」「其他全部继续」。
+
+### 38.1 插件仓库输入框为什么填不进去
+
+- 那个框是**设置行**形态（`MiuixHintTextField`：标签在左、值右对齐单行）。
+- `BasicTextField` 的指针/焦点区只覆盖它自己的测量宽度；值被清空后宽度缩到几个 dp，
+  于是点标签、点空白处都不出光标 —— 看起来就是「框子点不动、打不进字」。值很长时又能点，
+  所以只在「先清空再重填」时必现。
+- 修法两层：
+  1. `MiuixHintTextField` 整行成为点击区（行级 `clickable` + `focusRequester` + 弹输入法），
+     空值也能点进去；顺带修好评论屏蔽规则、运行日志筛选这两处同样的设置行。
+  2. 新增 `MiuixInputTextField`（标签在上、左对齐、可换行、支持 hint、整框点击），
+     插件仓库改用它；下面再回显「下次刷新将请求：<manifest URL>」，粘贴的地址能否解析一眼可见。
+- 新增 `MiuixInputTextFieldTest`：**点提示文字/标签**（而不是点输入域本身）后断言输入域获得焦点、
+  再输入文本并断言值落进 state —— 这正是回归点，点输入域会假通过。
+
+### 38.2 缓存此帖（含图）
+
+原文的帖子缓存只写第 1 页 HTML，图片永远打不开（离线时 URL 全部失败）。现在：
+
+- **触发**：帖子页三点菜单「缓存此帖（含图）」（`ThreadActionItem` → `ForumViewModel.cacheWholeThread()`）。
+  自动的第 1 页缓存（打开帖子即写）保持不变，但它**不再覆盖**已有的整帖副本：
+  仓库在 index 里看到 `pages > 1` 就跳过 `pages <= 1` 的写。
+- **整帖**：`getThreadDetail(tid, 1..totalPages)` 逐页抓，全部楼层写进同一个 `<tid>.json`
+  （`CachedThread.pages` / `images` 记录规模）。
+- **图片**：`ForumThreadImageStore`（`core/image/ForumThreadImageStore.kt`）按 URL 的 SHA-1 落盘到
+  `filesDir/thread_cache/images/<sha1>.<ext>`，下载走 `buildForumImageHttpClient`（会话 Cookie +
+  acw 求解器，所以 `forum.php?mod=image` / 付费附件图也能取）。单图上限 12MB，目录预算 512MB、
+  最旧先清（`trim()` 在整帖缓存结束时执行）。图片按 URL 去重，两个帖子引用同一张只存一份。
+- **URL 从哪来**：`ForumViewModel.imageUrlsOf()` 走 `ForumBodyParser.parse()` 的块（`Picture` 与
+  `Quote.children`），所以拿到的就是渲染器最终会请求的那个地址（规则 13 的懒加载解析在解析器里），
+  表情（`EmojiRow`）跳过：小、静态、共用，塞进每个帖子只会浪费预算。
+- **离线看图**：渲染层不再无条件把远端 URL 交给 Coil —— `ThreadImageFiles.model(url)` 先查本地
+  文件，命中就给 `File`（`ForumHtmlText` 的 `Picture`/`EmojiRow`、引用缩略图、`ForumImageViewer`
+  四处）。没缓存时原样返回 URL，联网路径一位不变。
+- **进度与取消**：`ForumThreadState.cacheProgress`（`ThreadCacheProgress`）驱动列表上方一行
+  「缓存中 3/12 页 · 图片 14/40」+ 取消；横幅在有整帖副本时改为
+  「来自缓存 · 时间 · N 页、M 张图片」（`thread_cache_banner_full_format`）。
+- **插件**：`thread-cache` 的 `stats/clear/setEnabled` 不变（占用仍按文本文档统计）；`clear()` 在
+  删完文档后调用 `ForumThreadImageStore.clear()`，把图片一起删掉（di 里 `ForumThreadCacheRepositoryImpl`
+  多了一个可空 `images` 参数，测试可缺省）。图片预算仍由 store 自己按 512MB / 最旧先清维护。
+
+### 38.3 验证与未验证
+
+- 本机不跑 Gradle（构建交给 CI）：`d1eb248`（输入框）已验证一次；本轮整帖缓存随下一次推送跑
+  `:app:testStableDebugUnitTest` + debug/release APK。
+- 新增单测 `ForumThreadImageStoreTest`：未下载=null、确定性文件名可复访、`ThreadImageFiles.model`
+  回落/命中、`trim()` 最旧先清。
+- **真机未验证**：整帖缓存的实际耗时（40 页 + 数百张图的进度观感）、离线大图在灯箱里的加载、
+  `ThreadImageFiles` 全局句柄在进程重启后的首次命中（依赖文件系统，无索引）。

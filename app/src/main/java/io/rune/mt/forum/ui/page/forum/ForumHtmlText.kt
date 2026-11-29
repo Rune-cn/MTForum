@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.rune.mt.forum.R
+import io.rune.mt.forum.core.image.ThreadImageFiles
 import io.rune.mt.forum.data.forum.network.ForumUrls
 import timber.log.Timber
 import top.yukonga.miuix.kmp.basic.Icon
@@ -297,7 +298,7 @@ private fun BodyBlock(
             ) {
                 block.urls.forEach { url ->
                     AsyncImage(
-                        model = url,
+                        model = ThreadImageFiles.model(url),
                         contentDescription = null,
                         modifier = Modifier.size(24.dp),
                         contentScale = ContentScale.Fit,
@@ -432,7 +433,7 @@ private fun QuoteChildBlock(
         // A picture inside a quote stays a compact thumbnail: the site renders it, so dropping it
         // lost content, but a full-width image inside an inset would dominate the reply's own text.
         is ForumBodyBlock.Picture -> AsyncImage(
-            model = block.url,
+            model = ThreadImageFiles.model(block.url),
             contentDescription = null,
             modifier = Modifier
                 .size(96.dp)
@@ -969,7 +970,8 @@ private fun PictureBlock(block: ForumBodyBlock.Picture, onImageClick: (String) -
     var failedHost by remember(block.url) { mutableStateOf<String?>(null) }
     Box(modifier = Modifier.fillMaxWidth()) {
         AsyncImage(
-            model = fallbackUrl ?: block.url,
+            // A picture 缓存此帖 already downloaded decodes from disk; otherwise this is the URL.
+            model = ThreadImageFiles.model(fallbackUrl ?: block.url),
             contentDescription = null,
             modifier = Modifier
                 .fillMaxWidth()

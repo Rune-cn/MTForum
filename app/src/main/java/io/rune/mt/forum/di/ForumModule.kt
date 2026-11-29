@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStoreFile
+import io.rune.mt.forum.core.image.ForumThreadImageStore
 import io.rune.mt.forum.data.forum.network.ForumCookieJar
 import io.rune.mt.forum.data.forum.network.ForumHttpClient
 import io.rune.mt.forum.data.forum.network.ForumHttpGateway
@@ -169,6 +170,15 @@ val forumModule = module {
         ForumThreadCacheRepositoryImpl(
             root = File(androidContext().filesDir, "thread_cache"),
             json = get(),
+            images = get(),
+        )
+    }
+    // 帖子缓存的图片半：与文本文档同一个目录（thread_cache/images），但有自己的体积预算与
+    // 最旧优先清理，所以文本 LRU 与图片预算互不干扰。
+    single {
+        ForumThreadImageStore(
+            root = File(androidContext().filesDir, "thread_cache"),
+            cookieJar = get(),
         )
     }
     single<io.rune.mt.forum.domain.plugin.PluginGate> { PluginGateImpl(get()) }

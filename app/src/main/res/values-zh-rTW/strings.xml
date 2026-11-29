@@ -443,4 +443,9 @@
     <string name="crash_copied">已複製</string>
     <string name="crash_share">分享</string>
     <string name="crash_restart">重新啟動</string>
+    <string name="thread_action_cache_whole">快取此主題（含圖）</string>
+    <string name="thread_cache_preparing">正在準備快取…</string>
+    <string name="thread_cache_progress_format">快取中 %1$d/%2$d 頁</string>
+    <string name="thread_cache_images_format">快取中 %1$d/%2$d 頁 · 圖片 %3$d/%4$d</string>
+    <string name="thread_cache_banner_full_format">來自快取 · %1$s · %2$d 頁、%3$d 張圖</string>
 </resources>

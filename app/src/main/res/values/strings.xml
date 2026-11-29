@@ -443,4 +443,9 @@
     <string name="crash_copied">Copied</string>
     <string name="crash_share">Share</string>
     <string name="crash_restart">Restart</string>
+    <string name="thread_action_cache_whole">Cache with images</string>
+    <string name="thread_cache_preparing">Preparing the cache...</string>
+    <string name="thread_cache_progress_format">Caching page %1$d/%2$d</string>
+    <string name="thread_cache_images_format">Caching page %1$d/%2$d - images %3$d/%4$d</string>
+    <string name="thread_cache_banner_full_format">From cache - %1$s - %2$d pages, %3$d images</string>
 </resources>

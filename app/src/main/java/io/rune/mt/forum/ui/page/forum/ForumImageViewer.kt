@@ -23,6 +23,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import io.rune.mt.forum.core.image.ThreadImageFiles
 import kotlinx.coroutines.CancellationException
 import top.yukonga.miuix.kmp.nav.gesture.PredictiveBackHandler
 
@@ -126,7 +127,7 @@ fun ForumImageViewer(
             contentAlignment = Alignment.Center,
         ) {
             AsyncImage(
-                model = url,
+                model = ThreadImageFiles.model(url),
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxWidth()

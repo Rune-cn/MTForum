@@ -8,6 +8,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Reply
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.foundation.background
@@ -158,6 +159,7 @@ fun ForumThreadPage(
     val threadUrl = "https://bbs.binmt.cc/thread-$tid-1-1.html"
     val shareLabel = stringResource(R.string.thread_action_share)
     val sharePrefix = stringResource(R.string.thread_share_prefix)
+    val cacheLabel = stringResource(R.string.thread_action_cache_whole)
     val horizontalInsets = WindowInsets.safeDrawing
         .only(WindowInsetsSides.Horizontal)
         .asPaddingValues()
@@ -168,6 +170,8 @@ fun ForumThreadPage(
         ThreadActionItem(favoriteLabel, Icons.Rounded.FavoriteBorder) { viewModel.favoriteCurrentThread() },
         ThreadActionItem(likeLabel, Icons.Rounded.ThumbUp) { viewModel.recommendCurrentThread() },
         ThreadActionItem(followLabel, Icons.Rounded.PersonAdd) { viewModel.followCurrentThreadAuthor() },
+        // 缓存此帖: the whole thread (every floor page) plus its pictures, on an explicit tap only.
+        ThreadActionItem(cacheLabel, Icons.Rounded.SaveAlt) { viewModel.cacheWholeThread() },
         ThreadActionItem(copyLabel, Icons.Rounded.Link) {
             clipboard?.setText(threadUrl)
             scope.launch { snackbarHostState.showSnackbar(copiedText) }
@@ -282,8 +286,22 @@ fun ForumThreadPage(
                                     // from the site, so the banner dates that copy (the state is
                                     // only set by the failure path in
                                     // ForumViewModel.loadThreadPage).
+                                    state.cacheProgress?.let { progress ->
+                                        item {
+                                            ThreadCacheProgressRow(
+                                                progress = progress,
+                                                onCancel = viewModel::cancelCacheWholeThread,
+                                            )
+                                        }
+                                    }
                                     state.cachedAt?.let { savedAt ->
-                                        item { CachedThreadBanner(savedAt = savedAt) }
+                                        item {
+                                            CachedThreadBanner(
+                                                savedAt = savedAt,
+                                                pages = state.cachedPages,
+                                                images = state.cachedImages,
+                                            )
+                                        }
                                     }
 if (display.posts.isEmpty()) {
                                         item { ForumEmptyCard(stringResource(R.string.forum_empty_posts)) }
@@ -669,15 +687,27 @@ internal fun BlockedFloorsFooter(hiddenCount: Int) {
  * system locale and no extra translated label set is needed.
  */
 @Composable
-internal fun CachedThreadBanner(savedAt: Long) {
+internal fun CachedThreadBanner(savedAt: Long, pages: Int = 1, images: Int = 0) {
     val whenLabel = DateUtils.getRelativeTimeSpanString(
         savedAt,
         System.currentTimeMillis(),
         DateUtils.MINUTE_IN_MILLIS,
     ).toString()
+    // A 缓存此帖 copy holds every page and its pictures; the automatic one holds page 1 only, so
+    // the banner has to say which kind of copy this is.
+    val label = if (pages > 1 || images > 0) {
+        stringResource(
+            R.string.thread_cache_banner_full_format,
+            whenLabel,
+            pages.coerceAtLeast(1),
+            images.coerceAtLeast(0),
+        )
+    } else {
+        stringResource(R.string.thread_cache_banner_format, whenLabel)
+    }
     Card(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = stringResource(R.string.thread_cache_banner_format, whenLabel),
+            text = label,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             fontSize = 12.sp,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -685,3 +715,46 @@ internal fun CachedThreadBanner(savedAt: Long) {
     }
 }
 
+/**
+ * Live progress of 缓存此帖, one line above the floors: floors (page N/M) first, then pictures
+ * (i/j). It replaces neither the button nor the toast — the menu row starts the job, this row is
+ * the "it is still working, and here is how far" answer, with 取消 as the way out.
+ *
+ * 0/0 means the job has not fetched its first page yet, so the label says 准备中 instead of "0/0".
+ */
+@Composable
+internal fun ThreadCacheProgressRow(progress: ThreadCacheProgress, onCancel: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, top = 2.dp, end = 4.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val label = when {
+                progress.totalPages <= 0 -> stringResource(R.string.thread_cache_preparing)
+                progress.imagesTotal > 0 -> stringResource(
+                    R.string.thread_cache_images_format,
+                    progress.page.coerceAtLeast(1),
+                    progress.totalPages,
+                    progress.imagesDone,
+                    progress.imagesTotal,
+                )
+                else -> stringResource(
+                    R.string.thread_cache_progress_format,
+                    progress.page.coerceAtLeast(1),
+                    progress.totalPages,
+                )
+            }
+            Text(
+                text = label,
+                modifier = Modifier.weight(1f),
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            TextButton(onClick = onCancel) {
+                Text(text = stringResource(R.string.cancel), fontSize = 13.sp)
+            }
+        }
+    }
+}
