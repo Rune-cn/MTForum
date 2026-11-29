@@ -101,3 +101,14 @@ jobs:
           # Debug APKs are ~25 MB each; without a cap the artifact quota
           # fills up and every later upload fails.
           retention-days: 7
+
+      # The release APK is minified: without the mapping an obfuscated stack trace (the crash
+      # screen's copy/share text) cannot be read. Keep it next to the APK and retrace with
+      # `retrace mapping.txt trace.txt` on the same build.
+      - name: Upload R8 mapping
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-stable-mapping
+          path: app/build/outputs/mapping/**/mapping.txt
+          if-no-files-found: warn
+          retention-days: 30
