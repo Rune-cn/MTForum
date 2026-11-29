@@ -64,9 +64,15 @@ class ForumThreadImageStoreTest {
         ThreadImageFiles.store = store
         assertEquals(url, ThreadImageFiles.model(url))
 
-        val file = File(File(root, "images").apply { mkdirs() }, store.fileNameFor(url))
+        val cachedUrl = "https://icdn.binmt.cc/2026/11/cached.jpg"
+        val file = File(File(root, "images").apply { mkdirs() }, store.fileNameFor(cachedUrl))
         file.writeBytes(ByteArray(8))
-        assertEquals(file.absolutePath, (ThreadImageFiles.model(url) as? File)?.absolutePath)
+        assertEquals(file.absolutePath, (ThreadImageFiles.model(cachedUrl) as? File)?.absolutePath)
+
+        // A URL the store already answered "not cached" for keeps answering with the URL itself:
+        // the negative answer is remembered so composition does not stat the disk on every pass.
+        assertEquals(url, ThreadImageFiles.model(url))
+        assertEquals(url, ThreadImageFiles.model(url))
     }
 
     @Test
