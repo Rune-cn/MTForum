@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -134,6 +135,23 @@ class ForumPmComposerTest {
 
         assertEquals("发送失败", viewModel.conversation.value.sendError)
         assertEquals("a failed send must not clear the draft", "还没发出去", viewModel.conversation.value.draft)
+    }
+
+    /**
+     * Regression pin for the caret-jump report (HANDOVER §39): the field owns the draft while the
+     * user types and only mirrors it here, so a keystroke must never publish a programmatic edit —
+     * that would rebuild the field from collected state and kill the IME composing region.
+     */
+    @Test
+    fun `typing mirrors the draft without firing an edit event`() {
+        val viewModel = openConversation(ComposerTestRepository(), FakeImageHost())
+
+        viewModel.updateDraft("你好", caret = 2)
+
+        assertEquals("你好", viewModel.conversation.value.draft)
+        assertEquals(2, viewModel.conversation.value.draftCaret)
+        assertEquals("a keystroke must not fire the one-shot edit event", 0L, viewModel.conversation.value.draftEditSeq)
+        assertNull(viewModel.conversation.value.draftEdit)
     }
 
     private fun eventually(message: String, condition: () -> Boolean) {

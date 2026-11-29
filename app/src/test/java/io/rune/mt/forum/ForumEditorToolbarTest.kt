@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.rune.mt.forum
 
+import io.rune.mt.forum.ui.page.forum.ComposerEdit
 import io.rune.mt.forum.ui.page.forum.ComposerText
 import io.rune.mt.forum.ui.page.forum.NewThreadViewModel
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +11,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -95,5 +97,37 @@ class ForumEditorToolbarTest {
         viewModel.insertTag("quote")
         assertEquals("xy[quote][/quote]", viewModel.state.value.message)
         assertEquals("the caret sits between the quote tags", "xy[quote]".length, viewModel.state.value.messageCaret)
+    }
+
+    /**
+     * Regression pin for the caret-jump report (HANDOVER §39). The page owns the field while the
+     * user types; a keystroke only mirrors text/caret here. If typing ever bumped the one-shot edit
+     * event, the page would rebuild the field from collected state and the IME composing region
+     * would die mid-pinyin — the exact symptom 「打拼音时候选阶段就乱、光标跑后面」.
+     */
+    @Test
+    fun `typing publishes no programmatic edit`() {
+        val viewModel = viewModel()
+
+        viewModel.updateMessage("你好", caret = 2)
+        viewModel.updateTitle("标题")
+
+        val state = viewModel.state.value
+        assertEquals("你好", state.message)
+        assertEquals(2, state.messageCaret)
+        assertEquals("a keystroke must not fire the one-shot edit event", 0L, state.composerEditSeq)
+        assertNull(state.composerEdit)
+    }
+
+    @Test
+    fun `a toolbar insert publishes the caret it left behind`() {
+        val viewModel = viewModel()
+        viewModel.updateMessage("ab", caret = 1)
+
+        viewModel.insertTag("b")
+
+        val state = viewModel.state.value
+        assertEquals(1L, state.composerEditSeq)
+        assertEquals(ComposerEdit("a[b][/b]b", 4), state.composerEdit)
     }
 }
