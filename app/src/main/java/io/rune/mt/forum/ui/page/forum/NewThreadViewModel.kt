@@ -22,6 +22,7 @@ import io.rune.mt.forum.domain.forum.repository.ForumDraftService
 import io.rune.mt.forum.domain.forum.repository.ForumRepository
 import io.rune.mt.forum.domain.forum.repository.ForumBoardPreferencesRepository
 import io.rune.mt.forum.domain.forum.repository.NoopForumBoardPreferencesRepository
+import io.rune.mt.forum.domain.plugin.PluginGate
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
@@ -182,6 +183,8 @@ data class NewThreadState(
  * [ForumDraftRepository] is kept as an offline safety net: it is written when a server save fails
  * and when the page is left, so text the server never accepted is not lost with the process.
  */
+private const val PLUGIN_BOARD_MANAGER = "board-manager"
+
 class NewThreadViewModel(
     private val repository: ForumRepository,
     private val drafts: ForumDraftRepository,
@@ -190,6 +193,8 @@ class NewThreadViewModel(
     private val imageHost: ImageHostGateway,
     /** Board order/hide preferences, applied to the composer's board picker. */
     private val boardPreferences: ForumBoardPreferencesRepository = NoopForumBoardPreferencesRepository,
+    /** Board order/hide is provided by the `board-manager` plugin; off means server order. */
+    private val pluginGate: PluginGate = PluginGate.AlwaysOn,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(NewThreadState())
@@ -282,7 +287,11 @@ class NewThreadViewModel(
         boardsJob?.cancel()
         _state.update { it.copy(isLoadingBoards = true, boardsError = null) }
         boardsJob = viewModelScope.launch {
-            val prefs = runCatching { boardPreferences.preferences.first() }
+            val prefs = if (pluginGate.observeEnabled(PLUGIN_BOARD_MANAGER).first()) {
+                runCatching { boardPreferences.preferences.first() }
+            } else {
+                Result.success(ForumBoardPreferences())
+            }
                 .getOrDefault(ForumBoardPreferences())
             runCatching { repository.getHome() }
                 .onSuccess { home ->

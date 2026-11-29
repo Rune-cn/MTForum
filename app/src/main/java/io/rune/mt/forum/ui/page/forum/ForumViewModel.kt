@@ -161,6 +161,9 @@ data class ThreadDisplayState(
 /** Plugin id that owns the comment filter (rule 41). */
 private const val PLUGIN_COMMENT_FILTER = "comment-filter"
 
+/** Plugin id that owns board order/hide (rule 41). */
+private const val PLUGIN_BOARD_MANAGER = "board-manager"
+
 class ForumViewModel(
     private val repository: ForumRepository,
     private val drafts: ForumDraftRepository,
@@ -264,7 +267,11 @@ class ForumViewModel(
 
     init {
         viewModelScope.launch {
-            boardPreferences.preferences.collect { _boardPreferences.value = it }
+            combine(
+                boardPreferences.preferences,
+                pluginGate.observeEnabled(PLUGIN_BOARD_MANAGER),
+            ) { prefs, enabled -> if (enabled) prefs else ForumBoardPreferences() }
+                .collect { _boardPreferences.value = it }
         }
     }
 
