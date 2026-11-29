@@ -3307,3 +3307,36 @@ McpServerControllerImpl → PluginGate → PluginRepositoryImpl → PluginRunner
   真机需机主确认冷启动不再闪退。
 - 以后读真机崩溃：`gh run download -n app-stable-mapping` 拿 `mapping.txt`，与同一 commit 的 APK 对应。
 
+
+---
+
+## 42. 第十六轮：插件界面「不符合规格」，数字没被兜住（2026-11-29）
+
+真机反馈：MCP 插件页打开就报 `screen(ctx) 返回的界面不符合规格：Unexpected JSON token at offset
+287: Expected quotation mark ... at path: $.sections[2].fields[0].value`。
+
+### 42.1 根因
+
+- `mcp-server` 脚本里端口字段是 `value = status.port`（Lua **数字**），而 `ScreenSpec.Field.value`
+  声明是 `String`；JSON 里就是 `"value":8765`，kotlinx 解码直接失败，**整页**报错。
+- 宿主原先只有一条补丁：`STRING_ONLY_KEYS` 正则给 `id|key|actionId|rowId` 后面的数字加引号。
+  它漏了 `value`（本次故障），而且是对 **JSON 文本**跑正则——字符串内容长得像 `"id":1` 就会被误改。
+
+### 42.2 修法：按规格递归归一，不再正则改文本
+
+- 新增 `domain/plugui/SpecCoercion.kt`：对 `luaToJson` 的**树**做一次归一——
+  `id/key/actionId/rowId/title/subtitle/label/placeholder/text` 上的数字与布尔转字符串；
+  裸 `value` **只在是数字时**转（布尔是 `RowToggle.value`，必须留布尔）。
+- `PluginRunner.decodeScreenSpec` 先 `SpecCoercion.apply(...)` 再解码，`STRING_ONLY_KEYS` 删除。
+- 插件少写 `tostring` 也能正常显示；真的**形状**不对（`sections` 不是数组等）仍是清楚的
+  「不符合规格 + 原因」，不会崩 App。
+
+### 42.3 给插件作者
+
+- 文字字段给字符串最稳；数字/布尔宿主会兜，但别用它表达语义。
+- 开关用 `toggle = true` 或 `toggle = { key = ..., value = <bool> }`；布尔 `value` 不会被字符串化。
+
+### 42.4 验证
+
+- `PluginScreenSpecTest` 新增用例：`id = 7` / `value = 8765` / `placeholder = 8765` 可解码，
+  且 `RowToggle.value` 仍是布尔；CI 跑 `:app:testStableDebugUnitTest` + 打包。

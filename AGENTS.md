@@ -430,6 +430,11 @@ bash tools/build.sh :app:lintVitalStableRelease    # 改字符串后必跑
       所有楼层、经 `ForumThreadImageStore` 下完正文图片，再写成同一个 `<tid>.json`（`pages`/`images`
       记录规模）。页 1 的自动写**不得**覆盖已有整帖副本（仓库按 index 里 `pages>1` 跳过），
       图片目录 512MB 预算、最旧先清。
+      **界面表的标量归一**：`screen(ctx)` 返回的树由 `domain/plugui/SpecCoercion.kt` 在解码前归一 ——
+      `id/key/actionId/rowId/title/subtitle/label/placeholder/text` 上的数字/布尔转字符串，裸 `value`
+      **只在是数字时**转（布尔是 `RowToggle.value`，必须留布尔）。**不要**再对 JSON 文本跑正则
+      （旧的 `STRING_ONLY_KEYS` 漏了 `value`，真机 mcp-server 页直接报「不符合规格」；见 HANDOVER §42）。
+      新增文本类字段时同步加进 `TEXT_KEYS`，并补 `PluginScreenSpecTest`。
       **插件关掉 = 功能关掉**：`ForumViewModel.cacheEnabled`（← `pluginGate.observeEnabled("thread-cache")`）
       为假时不得写缓存、不得读缓存（失败回退也不许）、帖子菜单里**不出现**「缓存此帖」入口
       （`threadActions` 用 `buildList { if (cacheEnabled) add(…) }`）。真机反馈「缓存插件关了，怎么还有

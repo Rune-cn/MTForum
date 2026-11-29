@@ -5,6 +5,7 @@ import io.rune.mt.forum.domain.plugui.FieldKind
 import io.rune.mt.forum.domain.plugui.RowToggle
 import io.rune.mt.forum.domain.plugui.ScreenSpec
 import io.rune.mt.forum.domain.plugui.Section
+import io.rune.mt.forum.domain.plugui.SpecCoercion
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -63,5 +64,42 @@ class PluginScreenSpecTest {
 
         val actions = spec.sections[4] as Section.Actions
         assertTrue(actions.buttons.single().destructive)
+    }
+
+    /**
+     * A shipped `mcp-server` script wrote `value = status.port` (a Lua number) and the whole page
+     * failed with `$.sections[2].fields[0].value`. The host normalises scalars now, so a plugin that
+     * forgets `tostring` still renders — only a genuinely wrong *shape* is a failure.
+     */
+    @Test
+    fun `numbers where the spec wants strings are coerced, toggles stay boolean`() {
+        val raw = """
+            {
+              "title": "MCP 服务",
+              "sections": [
+                { "kind": "text", "text": "运行中" },
+                { "kind": "list", "rows": [
+                    { "id": 7, "title": "启用 MCP 服务", "toggle": { "key": "enabled", "value": true } }
+                ] },
+                { "kind": "form", "fields": [
+                    { "key": "port", "label": "端口", "value": 8765, "placeholder": 8765 }
+                ] }
+              ]
+            }
+        """.trimIndent()
+
+        val spec = json.decodeFromString(
+            ScreenSpec.serializer(),
+            SpecCoercion.apply(json.parseToJsonElement(raw)).toString(),
+        )
+
+        val row = (spec.sections[1] as Section.List).rows.single()
+        assertEquals("7", row.id)
+        val toggle = row.toggle as RowToggle
+        assertTrue("a toggle value is a Boolean and must not be stringified", toggle.value)
+
+        val field = (spec.sections[2] as Section.Form).fields.single()
+        assertEquals("8765", field.value)
+        assertEquals("8765", field.placeholder)
     }
 }
