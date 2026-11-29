@@ -43,12 +43,25 @@ class ForumThreadImageStore(
     /** URL → known-good file; [localFile] fills it on first hit and it never needs a disk stat again. */
     private val known = ConcurrentHashMap<String, File>()
 
+    /**
+     * URLs already known to have **no** local copy.
+     *
+     * [localFile] runs during composition (once per picture, per recomposition), so an uncached
+     * picture would otherwise pay a `File.isFile` stat on the main thread on every pass. A
+     * negative answer is remembered until something is downloaded, cleared or trimmed.
+     */
+    private val missing: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     /** The local copy of [url], or `null` when nothing was downloaded yet. */
     fun localFile(url: String): File? {
         if (url.isEmpty()) return null
         known[url]?.let { cached -> return cached.takeIf { cached.isFile } }
+        if (missing.contains(url)) return null
         val file = fileFor(url)
-        if (!file.isFile) return null
+        if (!file.isFile) {
+            missing.add(url)
+            return null
+        }
         known[url] = file
         return file
     }
@@ -98,6 +111,7 @@ class ForumThreadImageStore(
             dir.listFiles()?.filter { it.isFile }?.forEach { it.delete() }
         }.onFailure { error -> Timber.tag(TAG).w(error, "thread image clear failed") }
         known.clear()
+        missing.clear()
         Unit
     }
 
@@ -112,6 +126,7 @@ class ForumThreadImageStore(
             if (file.delete()) total -= length
         }
         known.clear()
+        missing.clear()
         Unit
     }
 
@@ -151,6 +166,7 @@ class ForumThreadImageStore(
             }
             target.setLastModified(clock())
             known[url] = target
+            missing.remove(url)
             target
         } catch (error: Exception) {
             temp.delete()

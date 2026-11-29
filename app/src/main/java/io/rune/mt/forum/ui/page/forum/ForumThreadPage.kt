@@ -752,9 +752,7 @@ internal fun ThreadCacheProgressRow(progress: ThreadCacheProgress, onCancel: () 
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
-            TextButton(onClick = onCancel) {
-                Text(text = stringResource(R.string.cancel), fontSize = 13.sp)
-            }
+            TextButton(text = stringResource(R.string.cancel), onClick = onCancel)
         }
     }
 }
