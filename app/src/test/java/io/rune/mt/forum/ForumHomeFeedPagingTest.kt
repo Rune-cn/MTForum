@@ -146,6 +146,14 @@ class ForumHomeFeedPagingTest {
                     }
                     single<ForumSearchHistoryRepository> { FeedFakeSearchHistory() }
                     viewModelOf(::ForumViewModel)
+                    // 缓存此帖's picture store: Koin resolves every ctor param (rule 34), so the
+                    // screen-level definition needs one even though the tests never cache images.
+                    single<io.rune.mt.forum.core.image.ForumThreadImageStore> {
+                        io.rune.mt.forum.core.image.ForumThreadImageStore(
+                            root = java.io.File(System.getProperty("java.io.tmpdir"), "thread-images-test"),
+                            cookieJar = null,
+                        )
+                    }
                     single<io.rune.mt.forum.domain.plugin.PluginGate> { io.rune.mt.forum.domain.plugin.PluginGate.AlwaysOn }
                     viewModelOf(::ForumSignInViewModel)
                     viewModelOf(::ForumSearchHistoryViewModel)

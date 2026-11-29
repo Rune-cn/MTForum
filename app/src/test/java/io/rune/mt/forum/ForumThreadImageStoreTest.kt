@@ -8,7 +8,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -51,7 +50,8 @@ class ForumThreadImageStoreTest {
 
         // The same name both times: that is what makes a restart find the copy without an index.
         assertEquals(file.name, store.fileNameFor(url))
-        assertSame(file, store.localFile(url))
+        // localFile hands back its own File instance; the path is what has to match.
+        assertEquals(file.absolutePath, store.localFile(url)?.absolutePath)
         assertEquals(1, store.count())
         assertTrue(store.bytes() >= 32)
     }
@@ -66,7 +66,7 @@ class ForumThreadImageStoreTest {
 
         val file = File(File(root, "images").apply { mkdirs() }, store.fileNameFor(url))
         file.writeBytes(ByteArray(8))
-        assertEquals(file, ThreadImageFiles.model(url))
+        assertEquals(file.absolutePath, (ThreadImageFiles.model(url) as? File)?.absolutePath)
     }
 
     @Test
