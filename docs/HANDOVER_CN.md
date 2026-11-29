@@ -3228,3 +3228,33 @@ python tools/render_app_icon.py  → foreground safe-zone reach 30.60dp (< 33dp)
   `ForumNewThreadImageHostTest` 的插入用例都在 CI 的 `:app:testStableDebugUnitTest` 里跑，ViewModel 契约未变。
 - **真机未验证**：拼音候选阶段的观感只能由机主在真机确认（Robolectric 无法模拟 IME composing）。
 
+
+---
+
+## 40. 第十四轮：缓存插件关掉后还在的「缓存此帖」入口（2026-11-29）
+
+机主反馈：「缓存插件关了，怎么还有缓存按钮，做的不严谨」。
+
+### 40.1 问题
+
+- 帖子页三点菜单的「缓存此帖（含图）」是**无条件**加进 `threadActions` 的，和 `thread-cache` 插件的开关无关；
+  插件关掉后按钮还在，点了还会真的抓整帖、写缓存。
+- 同类隐患：自动页 1 副本（`cacheThread`）与失败回退（`cachedThread`）也只受缓存仓库自己的开关管，
+  不受插件开关管——插件卸载/关掉后仍在偷偷写和读。
+
+### 40.2 修法（门禁只在一处）
+
+- `ForumViewModel` 新增 `cacheEnabled: StateFlow<Boolean>`，由
+  `pluginGate.observeEnabled("thread-cache")` 驱动（`PLUGIN_THREAD_CACHE`）。
+- 关掉时：取消进行中的整帖缓存、清掉 `cacheProgress` 与横幅字段；`cacheThread()` 直接 return、
+  `cachedThread()` 直接返回 null、`cacheWholeThread()` 只提示「缓存插件未启用」。
+- 帖子页：`threadActions` 改成 `buildList { … if (cacheEnabled) add(缓存此帖) … }`，横幅也用
+  `takeIf { cacheEnabled }`；插件关掉时菜单里根本没有这一项（不再「先显示再拒绝」）。
+- 默认值仍为 `true`（`PluginGate.AlwaysOn`），预览与单测不受影响。
+
+### 40.3 验证
+
+- 新增单测（`ForumThreadFilterViewModelTest`）：插件关 → 打开帖子**不写缓存**、`cacheWholeThread()` 只提示不写；
+  插件开 → 页 1 仍照常写。
+- CI 跑 `:app:testStableDebugUnitTest` + debug/release 打包。
+

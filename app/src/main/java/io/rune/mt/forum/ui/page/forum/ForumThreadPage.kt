@@ -116,6 +116,9 @@ fun ForumThreadPage(
     // The filtered floor list lives in the ViewModel (compiled-once matcher, cached plain text),
     // so this page only renders what it is given. See ForumViewModel.threadDisplay.
     val display by viewModel.threadDisplay.collectAsStateWithLifecycle()
+    // 帖子缓存 is the thread-cache plugin's feature: with it off there is no 缓存此帖 entry and no
+    // cache banner, so the menu never advertises something the app will refuse to do.
+    val cacheEnabled by viewModel.cacheEnabled.collectAsStateWithLifecycle()
     val navigator = LocalNavigator.current
     val chrome = rememberMiuixPageChrome(enableBlur)
     // OS4 frames content with a wider gutter; the shared chrome resolves the rest of the style.
@@ -166,26 +169,29 @@ fun ForumThreadPage(
 
     // One list feeds both the top-bar button and the root-level OS4 menu. Each row carries the
     // icon its action shows under OS4; the OS3 window popup stays text-only by convention.
-    val threadActions = listOf(
-        ThreadActionItem(favoriteLabel, Icons.Rounded.FavoriteBorder) { viewModel.favoriteCurrentThread() },
-        ThreadActionItem(likeLabel, Icons.Rounded.ThumbUp) { viewModel.recommendCurrentThread() },
-        ThreadActionItem(followLabel, Icons.Rounded.PersonAdd) { viewModel.followCurrentThreadAuthor() },
-        // 缓存此帖: the whole thread (every floor page) plus its pictures, on an explicit tap only.
-        ThreadActionItem(cacheLabel, Icons.Rounded.SaveAlt) { viewModel.cacheWholeThread() },
-        ThreadActionItem(copyLabel, Icons.Rounded.Link) {
+    val threadActions = buildList {
+        add(ThreadActionItem(favoriteLabel, Icons.Rounded.FavoriteBorder) { viewModel.favoriteCurrentThread() })
+        add(ThreadActionItem(likeLabel, Icons.Rounded.ThumbUp) { viewModel.recommendCurrentThread() })
+        add(ThreadActionItem(followLabel, Icons.Rounded.PersonAdd) { viewModel.followCurrentThreadAuthor() })
+        // 缓存此帖: the whole thread (every floor page) plus its pictures, on an explicit tap only —
+        // and only while the thread-cache plugin is on (it owns the feature, see _cacheEnabled).
+        if (cacheEnabled) {
+            add(ThreadActionItem(cacheLabel, Icons.Rounded.SaveAlt) { viewModel.cacheWholeThread() })
+        }
+        add(ThreadActionItem(copyLabel, Icons.Rounded.Link) {
             clipboard?.setText(threadUrl)
             scope.launch { snackbarHostState.showSnackbar(copiedText) }
-        },
+        })
         // A real system share sheet, not a clipboard copy disguised as sharing.
-        ThreadActionItem(shareLabel, Icons.Rounded.Share) {
+        add(ThreadActionItem(shareLabel, Icons.Rounded.Share) {
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_SUBJECT, state.title.ifBlank { title })
                 putExtra(Intent.EXTRA_TEXT, "$sharePrefix${state.title.ifBlank { title}}\n$threadUrl")
             }
             context.startActivity(Intent.createChooser(intent, shareLabel))
-        },
-    )
+        })
+    }
     val actionsState = rememberThreadActionsState()
 
     LaunchedEffect(tid) {
@@ -294,7 +300,7 @@ fun ForumThreadPage(
                                             )
                                         }
                                     }
-                                    state.cachedAt?.let { savedAt ->
+                                    state.cachedAt?.takeIf { cacheEnabled }?.let { savedAt ->
                                         item {
                                             CachedThreadBanner(
                                                 savedAt = savedAt,

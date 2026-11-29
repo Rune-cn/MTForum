@@ -186,6 +186,9 @@ private const val PLUGIN_COMMENT_FILTER = "comment-filter"
 /** Plugin id that owns board order/hide (rule 41). */
 private const val PLUGIN_BOARD_MANAGER = "board-manager"
 
+/** 「thread-cache」 owns 帖子缓存 — 自动页 1 副本、整帖缓存（含图）与清空都归它。 */
+private const val PLUGIN_THREAD_CACHE = "thread-cache"
+
 class ForumViewModel(
     private val repository: ForumRepository,
     private val drafts: ForumDraftRepository,
@@ -225,6 +228,16 @@ class ForumViewModel(
 
     private val _threadState = MutableStateFlow(ForumThreadState())
     val threadState: StateFlow<ForumThreadState> = _threadState.asStateFlow()
+
+    /**
+     * Whether 帖子缓存 is available: the `thread-cache` plugin is installed **and** switched on.
+     *
+     * 缓存 is a plugin feature now. With the plugin off the app must not write a copy, must not
+     * serve one, and must not offer 缓存此帖 in the thread menu (owner report: 「缓存插件关了，
+     * 怎么还有缓存按钮」). Defaults to true so previews and tests compose without the plugin graph.
+     */
+    private val _cacheEnabled = MutableStateFlow(true)
+    val cacheEnabled: StateFlow<Boolean> = _cacheEnabled.asStateFlow()
 
     // ---- Comment filter runtime ------------------------------------------
     /** Settings + a matcher compiled once per revision (never per row). */
@@ -298,6 +311,17 @@ class ForumViewModel(
                 pluginGate.observeEnabled(PLUGIN_BOARD_MANAGER),
             ) { prefs, enabled -> if (enabled) prefs else ForumBoardPreferences() }
                 .collect { _boardPreferences.value = it }
+        }
+        // 帖子缓存 belongs to the thread-cache plugin: nothing reads, writes or offers it while
+        // the plugin is off (see _cacheEnabled).
+        viewModelScope.launch {
+            pluginGate.observeEnabled(PLUGIN_THREAD_CACHE).collect { enabled ->
+                _cacheEnabled.value = enabled
+                if (!enabled) {
+                    cacheJob?.cancel()
+                    _threadState.update { it.copy(cacheProgress = null, cachedAt = null, cachedPages = 0, cachedImages = 0) }
+                }
+            }
         }
     }
 
@@ -1076,6 +1100,8 @@ class ForumViewModel(
      * so it is swallowed (and logged) here instead of propagating.
      */
     private suspend fun cacheThread(detail: ForumThreadDetail) {
+        // Plugin off = feature off: no copy may be written behind the user's back.
+        if (!_cacheEnabled.value) return
         try {
             threadCache.write(
                 tid = detail.tid,
@@ -1103,6 +1129,10 @@ class ForumViewModel(
      * included) and the floors are written as one document holding all pages.
      */
     fun cacheWholeThread() {
+        if (!_cacheEnabled.value) {
+            _actionMessage.value = "缓存插件未启用"
+            return
+        }
         val current = _threadState.value
         val tid = current.tid
         if (tid <= 0 || current.isLoading) {
@@ -1205,7 +1235,8 @@ class ForumViewModel(
 
     /** The cached copy of [tid], or `null` when the cache is off / empty / unreadable. */
     private suspend fun cachedThread(tid: Int): CachedThreadSnapshot? = try {
-        threadCache.read(tid)
+        // Plugin off = feature off: a stale copy must not be served either.
+        if (!_cacheEnabled.value) null else threadCache.read(tid)
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (error: Exception) {

@@ -425,6 +425,10 @@ bash tools/build.sh :app:lintVitalStableRelease    # 改字符串后必跑
       所有楼层、经 `ForumThreadImageStore` 下完正文图片，再写成同一个 `<tid>.json`（`pages`/`images`
       记录规模）。页 1 的自动写**不得**覆盖已有整帖副本（仓库按 index 里 `pages>1` 跳过），
       图片目录 512MB 预算、最旧先清。
+      **插件关掉 = 功能关掉**：`ForumViewModel.cacheEnabled`（← `pluginGate.observeEnabled("thread-cache")`）
+      为假时不得写缓存、不得读缓存（失败回退也不许）、帖子菜单里**不出现**「缓存此帖」入口
+      （`threadActions` 用 `buildList { if (cacheEnabled) add(…) }`）。真机反馈「缓存插件关了，怎么还有
+      缓存按钮」就是漏了这道门禁；新增插件承载的功能一律照此办理（见 HANDOVER §40）。
 
 42. **输入框只有两种形态，长文本不许塞进设置行**：`ui/page/miuix/widgets/MiuixTextField.kt` 里
     `MiuixHintTextField` 是「标签在左、值右对齐单行」的设置行，**整行必须是点击区**（空值时文本域

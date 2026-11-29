@@ -34,11 +34,17 @@ import io.rune.mt.forum.domain.forum.repository.ForumDraftRepository
 import io.rune.mt.forum.domain.forum.repository.ForumDraftService
 import io.rune.mt.forum.domain.forum.repository.ForumRepository
 import io.rune.mt.forum.domain.forum.repository.NoopForumBoardPreferencesRepository
+import io.rune.mt.forum.domain.plugin.PluginGate
+import io.rune.mt.forum.ui.page.forum.CachedThreadSnapshot
+import io.rune.mt.forum.ui.page.forum.ForumThreadCacheRepository
 import io.rune.mt.forum.ui.page.forum.ForumViewModel
+import io.rune.mt.forum.ui.page.forum.NoopForumThreadCacheRepository
+import io.rune.mt.forum.ui.page.forum.ThreadCacheStats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -46,6 +52,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -80,12 +87,17 @@ class ForumThreadFilterViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel() = ForumViewModel(
+    private fun viewModel(
+        cache: ForumThreadCacheRepository = NoopForumThreadCacheRepository,
+        gate: PluginGate = PluginGate.AlwaysOn,
+    ) = ForumViewModel(
         repository = ThreadFakeRepository(),
         drafts = ThreadFakeDraftRepository,
         draftService = ThreadFakeDraftService,
         commentFilter = filter,
         boardPreferences = NoopForumBoardPreferencesRepository,
+        threadCache = cache,
+        pluginGate = gate,
     )
 
     @Test
@@ -162,6 +174,75 @@ class ForumThreadFilterViewModelTest {
         assertEquals(3, vm.threadDisplay.value.posts.size)
         assertEquals(0, vm.threadDisplay.value.hiddenCount)
     }
+
+    // ---- 帖子缓存 gate ------------------------------------------------------
+
+    @Test
+    fun `no cache is written while the thread-cache plugin is off`() = runTest(dispatcher.scheduler) {
+        val cache = RecordingThreadCache()
+        val vm = viewModel(cache = cache, gate = gate(false))
+
+        vm.openThread(7, "title")
+        advanceUntilIdle()
+
+        assertEquals("the plugin owns the cache: nothing may be written behind its back", 0, cache.writes)
+        assertEquals(false, vm.cacheEnabled.value)
+    }
+
+    @Test
+    fun `cache whole thread refuses while the plugin is off`() = runTest(dispatcher.scheduler) {
+        val cache = RecordingThreadCache()
+        val vm = viewModel(cache = cache, gate = gate(false))
+        vm.openThread(7, "title")
+        advanceUntilIdle()
+
+        vm.cacheWholeThread()
+        advanceUntilIdle()
+
+        assertEquals("缓存插件未启用", vm.actionMessage.value)
+        assertEquals(0, cache.writes)
+    }
+
+    @Test
+    fun `the page-1 copy is written while the plugin is on`() = runTest(dispatcher.scheduler) {
+        val cache = RecordingThreadCache()
+        val vm = viewModel(cache = cache, gate = gate(true))
+
+        vm.openThread(7, "title")
+        advanceUntilIdle()
+
+        assertEquals("a normal load still caches page 1 when the plugin is enabled", 1, cache.writes)
+        assertTrue(vm.cacheEnabled.value)
+    }
+}
+
+/** A [PluginGate] fixed at one answer, so a test can switch the owning plugin off. */
+private fun gate(enabled: Boolean): PluginGate = object : PluginGate {
+    override fun observeEnabled(pluginId: String) = flowOf(enabled)
+}
+
+/** Counts writes so a test can prove the cache is untouched while its plugin is off. */
+private class RecordingThreadCache : ForumThreadCacheRepository {
+    var writes = 0
+
+    override suspend fun stats(): ThreadCacheStats = ThreadCacheStats(enabled = true)
+
+    override suspend fun setEnabled(enabled: Boolean) = Unit
+
+    override suspend fun clear() = Unit
+
+    override suspend fun write(
+        tid: Int,
+        title: String,
+        forumName: String?,
+        posts: List<ForumPost>,
+        pages: Int,
+        images: Int,
+    ) {
+        writes++
+    }
+
+    override suspend fun read(tid: Int): CachedThreadSnapshot? = null
 }
 
 /** One thread: an OP with OPWARNING, a spam reply, and a clean reply. */
