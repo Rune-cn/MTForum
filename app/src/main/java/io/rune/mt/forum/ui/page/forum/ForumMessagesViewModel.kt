@@ -56,6 +56,18 @@ data class ConversationState(
     val isUploadingImage: Boolean = false,
     /** Last image-host failure, with its reason; the typed draft is never cleared by it. */
     val imageHostError: String? = null,
+    /**
+     * One-shot programmatic edit of [draft].
+     *
+     * The text field owns text **and** caret while the user types; this class only mirrors them.
+     * Rebuilding the field from [draft] on every state change jumped the caret to the end and broke
+     * the IME composing region mid-pinyin whenever the collected state lagged a frame, so a
+     * programmatic change (toolbar tag, image-host `[img]`, cleared draft) is published as this
+     * event and applied by the page exactly once.
+     */
+    val draftEdit: ComposerEdit? = null,
+    /** Bumped by every [draftEdit]; the page keys its `LaunchedEffect` on it. */
+    val draftEditSeq: Long = 0L,
 ) {
     /** A message with at least one non-space character — the send button's own gate. */
     val canSend: Boolean get() = draft.isNotBlank() && !isSending
@@ -208,31 +220,33 @@ class ForumMessagesViewModel(
         }
     }
 
+    /** Publishes a programmatic draft edit so the page applies it to the field exactly once. */
+    private fun applyDraftEdit(edit: ComposerEdit) = _conversation.update {
+        it.copy(
+            draft = edit.text,
+            draftCaret = edit.caret,
+            imageHostError = null,
+            draftEdit = edit,
+            draftEditSeq = it.draftEditSeq + 1,
+        )
+    }
+
     /** Inserts an empty BBCode pair at the caret, leaving the caret between the tags. */
     fun insertBbcTag(name: String) {
         val state = _conversation.value
-        val edit = ComposerText.wrapTag(state.draft, state.draftCaret, name)
-        _conversation.update {
-            it.copy(draft = edit.text, draftCaret = edit.caret, imageHostError = null)
-        }
+        applyDraftEdit(ComposerText.wrapTag(state.draft, state.draftCaret, name))
     }
 
     /** Inserts a `[list]` + `[*]` skeleton at the caret (shared composer toolbar). */
     fun insertBbcList() {
         val state = _conversation.value
-        val edit = ComposerText.wrapList(state.draft, state.draftCaret)
-        _conversation.update {
-            it.copy(draft = edit.text, draftCaret = edit.caret, imageHostError = null)
-        }
+        applyDraftEdit(ComposerText.wrapList(state.draft, state.draftCaret))
     }
 
     /** Inserts a `[code]` block on its own lines at the caret (shared composer toolbar). */
     fun insertBbcCode() {
         val state = _conversation.value
-        val edit = ComposerText.wrapCode(state.draft, state.draftCaret)
-        _conversation.update {
-            it.copy(draft = edit.text, draftCaret = edit.caret, imageHostError = null)
-        }
+        applyDraftEdit(ComposerText.wrapCode(state.draft, state.draftCaret))
     }
 
     /**
@@ -266,6 +280,8 @@ class ForumMessagesViewModel(
                                 it.copy(
                                     draft = edit.text,
                                     draftCaret = edit.caret,
+                                    draftEdit = edit,
+                                    draftEditSeq = it.draftEditSeq + 1,
                                     isUploadingImage = false,
                                     imageHostError = null,
                                 )
@@ -311,6 +327,8 @@ class ForumMessagesViewModel(
                                 sendError = null,
                                 draft = "",
                                 draftCaret = 0,
+                                draftEdit = ComposerEdit("", 0),
+                                draftEditSeq = it.draftEditSeq + 1,
                                 imageHostError = null,
                             )
                         }

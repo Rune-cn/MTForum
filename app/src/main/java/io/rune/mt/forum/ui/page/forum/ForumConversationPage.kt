@@ -117,11 +117,16 @@ fun ForumConversationPage(
         viewModel.openConversation(uid, name)
     }
     // A programmatic edit changes the view model's draft; pull it back into the field with its caret.
-    LaunchedEffect(state.draft, state.draftCaret) {
-        if (field.text != state.draft) {
+    // Apply a programmatic edit (toolbar tag, image-host `[img]`, cleared draft) exactly once.
+    // Keying on the sequence number — never on the text — is what keeps a keystroke safe: a
+    // collected state that is one frame behind can no longer rewrite the field, so the caret and
+    // the IME composing region survive pinyin input (owner report: 「打字时光标跑后面」).
+    LaunchedEffect(state.draftEditSeq) {
+        if (state.draftEditSeq == 0L) return@LaunchedEffect
+        state.draftEdit?.let { edit ->
             field = TextFieldValue(
-                text = state.draft,
-                selection = TextRange(state.draftCaret.coerceIn(0, state.draft.length)),
+                text = edit.text,
+                selection = TextRange(edit.caret.coerceIn(0, edit.text.length)),
             )
         }
     }

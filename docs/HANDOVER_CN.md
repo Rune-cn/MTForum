@@ -3189,3 +3189,42 @@ python tools/render_app_icon.py  → foreground safe-zone reach 30.60dp (< 33dp)
   回落/命中、`trim()` 最旧先清。
 - **真机未验证**：整帖缓存的实际耗时（40 页 + 数百张图的进度观感）、离线大图在灯箱里的加载、
   `ThreadImageFiles` 全局句柄在进程重启后的首次命中（依赖文件系统，无索引）。
+
+---
+
+## 39. 第十三轮：输入框「打字时光标跑后面」（2026-11-29）
+
+机主反馈：回复框 / 发帖编辑器 / 私信里打拼音，**候选阶段就乱、上屏后才正常**，表现是「光标跑后面」；
+从「加了 BBCode 输入模式」（标签/图床插入到光标处）开始。
+
+### 39.1 根因：把 collect 到的状态回灌进输入框
+
+- 为了支持「BBCode 标签 / 图床 `[img]` 插到光标处」，编辑器把正文 + caret 放进 ViewModel，页面再用一段
+  `LaunchedEffect(state.message, state.messageCaret) { if (field.text != state.message) field = TextFieldValue(...) }`
+  把状态回灌进 `TextFieldValue`；回复框更直接，`TextField(value = state.text)` 由
+  `collectAsStateWithLifecycle` 喂 String。
+- 这两条都是「受控回灌」：`collectAsStateWithLifecycle` 的投递比一次击键晚一帧，而拼音输入一帧内会连发多次
+  composing 更新。于是出现 `field.text` 已是最新、`state.message` 还停在上一帧 → 守卫成立 → 字段被重建为
+  旧文本 + 旧 caret（尾部）→ **光标跳到末尾、IME composing 区间被销毁**（候选阶段乱）；上屏那一次单帧对齐，
+  所以就「上屏后才正常」。
+- 结论：**输入框的文本与 caret 只能由字段自己拥有**；外部状态只能单向镜像出去，程序化修改必须走一次性事件。
+
+### 39.2 修法
+
+- `NewThreadState` 新增 `composerEdit: ComposerEdit?` / `composerTitle` / `composerEditSeq`；
+  `ConversationState`（私信）新增 `draftEdit` / `draftEditSeq`。只有**程序化**修改才 bump 序号
+  （BBCode 标签、`[list]`/`[code]`、图床 `[img]`、恢复草稿、草稿载入、发送后清空）；击键只
+  `updateMessage` / `updateDraft` 镜像文本与 caret，**不动序号**。
+- 页面把 guard 换成 `LaunchedEffect(state.composerEditSeq)`：序号变了才把 `ComposerEdit` 应用到
+  `TextFieldValue`，平时一次都不写 → 光标与 composing 区间不受影响。
+- `ReplyComposerBody` 自己持有 `TextFieldValue`（面板打开时按 `state.text` 播种），smiley 追加也改为在字段上
+  追加；`onTextChange` 仍把文本镜像给 ViewModel 供发送。发帖标题同样改为页面本地 `titleField`，
+  由 `composerTitle` 一次性事件播种。
+- 相关：规则 43。
+
+### 39.3 验证与未验证
+
+- 本机不跑 Gradle（构建交给 CI）：`ReplySheetTest` 的打字/引用面板用例、`ForumEditorToolbarTest` 与
+  `ForumNewThreadImageHostTest` 的插入用例都在 CI 的 `:app:testStableDebugUnitTest` 里跑，ViewModel 契约未变。
+- **真机未验证**：拼音候选阶段的观感只能由机主在真机确认（Robolectric 无法模拟 IME composing）。
+

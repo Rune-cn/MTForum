@@ -432,6 +432,20 @@ bash tools/build.sh :app:lintVitalStableRelease    # 改字符串后必跑
     一律用 `MiuixInputTextField`**（标签在上、左对齐、可换行、支持 hint），并在下面回显派生结果
     （例如「下次刷新将请求：<manifest URL>」）。真机反馈「插件仓库填不进去」就是右对齐空值行点不到光标。
 
+43. **输入框的文本与 caret 归字段所有，外部状态只许单向镜像**：`collectAsStateWithLifecycle` 投递会比一次
+    击键晚一帧，拼音输入一帧内还会连发多次 composing 更新。如果页面写
+    `LaunchedEffect(state.message, state.messageCaret) { if (field.text != state.message) field = TextFieldValue(...) }`
+    或直接 `TextField(value = state.text)`，守卫会在「字段已新、状态还旧」的那一帧成立，把字段重建成旧文本 +
+    尾部 caret，**光标跳到末尾、IME composing 区间被销毁**（真机反馈「打拼音时候选阶段就乱，光标跑后面」，
+    从加 BBCode 插入到光标处开始）。
+    正确写法（发帖 / 私信 / 回复框已改）：
+    - 字段自己持有 `TextFieldValue`（或 `TextFieldState`），击键只把 text/caret **镜像出去**给 ViewModel；
+    - 程序化修改（BBCode 标签、`[img]`、表情、恢复/载入草稿、发送后清空）发**一次性事件**：
+      `NewThreadState.composerEdit/composerTitle/composerEditSeq`、`ConversationState.draftEdit/draftEditSeq`、
+      页面 `LaunchedEffect(seq)` 应用且只应用一次；
+    - 回复框打开时按 `state.text` 播种，之后不再回灌。
+    见 HANDOVER §39。
+
 ### 插件权限与日志（规则 41 续）
 
 - 插件必须**声明** `permissions` 并在安装时由用户确认；`PluginRunner` 按 `grantedPermissions` 裁剪

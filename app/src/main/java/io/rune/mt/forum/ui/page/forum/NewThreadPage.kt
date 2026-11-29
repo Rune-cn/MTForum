@@ -122,9 +122,13 @@ fun NewThreadPage(
     val publishedText = stringResource(R.string.composer_published_toast)
     val draftDeletedText = stringResource(R.string.composer_draft_deleted_toast)
 
-    // The field owns the caret; the view model owns the text (so a programmatic insert — image-host
-    // `[img]`, emoji, BBCode tag — can land at the user's caret and hand the new caret back).
+    // The fields own text **and** caret while the user types; the view model only mirrors them. A
+    // programmatic edit (image-host `[img]`, emoji, BBCode tag, restored draft) arrives as a
+    // one-shot `composerEdit` event instead of being diffed against the mirrored text — diffing it
+    // rebuilt the field from a state that can lag one frame, which jumped the caret to the end and
+    // destroyed the IME composing region mid-pinyin (owner report: 「打字时光标跑后面」).
     var field by remember { mutableStateOf(TextFieldValue("")) }
+    var titleField by remember { mutableStateOf(TextFieldValue("")) }
 
     val pickImages = rememberLauncherForActivityResult(
         // OpenMultipleDocuments (not GetMultipleContents) so the read permission is persistable
@@ -161,14 +165,18 @@ fun NewThreadPage(
     LaunchedEffect(state.restoreImageUris) {
         if (state.restoreImageUris.isNotEmpty()) viewModel.resolveRestoredImages(context)
     }
-    // A programmatic edit (image-host insert, emoji, BBCode tag) changes the view model's text;
-    // pull it back into the field together with the caret that edit left behind. Nothing happens
-    // on a normal keystroke: the field was updated first, so `field.text == state.message`.
-    LaunchedEffect(state.message, state.messageCaret) {
-        if (field.text != state.message) {
+    // Apply a programmatic edit exactly once. Keying on the sequence number (never on the text)
+    // means a keystroke — or a collected state that is a frame behind — can never rewrite the field,
+    // so the caret the IME handed us survives.
+    LaunchedEffect(state.composerEditSeq) {
+        if (state.composerEditSeq == 0L) return@LaunchedEffect
+        state.composerTitle?.let { title ->
+            titleField = TextFieldValue(title, TextRange(title.length))
+        }
+        state.composerEdit?.let { edit ->
             field = TextFieldValue(
-                text = state.message,
-                selection = TextRange(state.messageCaret.coerceIn(0, state.message.length)),
+                text = edit.text,
+                selection = TextRange(edit.caret.coerceIn(0, edit.text.length)),
             )
         }
     }
@@ -235,8 +243,11 @@ fun NewThreadPage(
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                         TextField(
-                            value = state.title,
-                            onValueChange = viewModel::updateTitle,
+                            value = titleField,
+                            onValueChange = { value ->
+                                titleField = value
+                                viewModel.updateTitle(value.text)
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                         )

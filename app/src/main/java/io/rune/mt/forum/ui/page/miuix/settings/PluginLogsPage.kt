@@ -103,6 +103,10 @@ fun PluginLogsPage(
     val listState = rememberLazyListState()
     var pendingClear by remember { mutableStateOf(false) }
     var expandedKeys by remember { mutableStateOf(emptySet<String>()) }
+    // The search box owns its text while typing; `state.query` is only the mirror the filter reads.
+    // Feeding `state.query` back into the field made the caret jump to the end mid-pinyin whenever
+    // the collected state arrived a frame late (rule 43 / HANDOVER §39).
+    var queryField by remember { mutableStateOf(state.query) }
 
     val copiedText = stringResource(R.string.plugin_logs_copied)
 
@@ -196,8 +200,11 @@ fun PluginLogsPage(
         item(key = "search") {
             Column(modifier = Modifier.fillMaxWidth()) {
                 MiuixHintTextField(
-                    value = state.query,
-                    onValueChange = viewModel::setQuery,
+                    value = queryField,
+                    onValueChange = {
+                        queryField = it
+                        viewModel.setQuery(it)
+                    },
                     labelText = stringResource(R.string.plugin_logs_search_hint),
                     modifier = Modifier.fillMaxWidth(),
                 )

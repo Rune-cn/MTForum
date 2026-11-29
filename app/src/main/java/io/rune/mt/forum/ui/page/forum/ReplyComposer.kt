@@ -29,6 +29,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -134,6 +136,14 @@ internal fun ReplyComposerBody(
     onDismiss: () -> Unit,
 ) {
     var pickerOpen by remember { mutableStateOf(false) }
+    // The field owns text **and** caret; the view model only mirrors the text for submit. A
+    // `TextField(value = state.text)` fed from collected state rebuilt the field whenever that
+    // state lagged a frame, which slammed the caret to the end and tore the IME composing region
+    // apart mid-pinyin (owner report: 「打字时光标跑后面」). The field is re-seeded only when the
+    // sheet opens, so nothing external can move the caret while typing.
+    var textField by remember {
+        mutableStateOf(TextFieldValue(state.text, TextRange(state.text.length)))
+    }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     // Focus after the sheet is attached; requesting it in the same frame as `show` is dropped by
@@ -141,6 +151,7 @@ internal fun ReplyComposerBody(
     // field.
     LaunchedEffect(state.visible) {
         if (state.visible) {
+            textField = TextFieldValue(state.text, TextRange(state.text.length))
             delay(120)
             runCatching { focusRequester.requestFocus() }
             keyboard?.show()
@@ -177,8 +188,11 @@ internal fun ReplyComposerBody(
         }
 
         TextField(
-            value = state.text,
-            onValueChange = onTextChange,
+            value = textField,
+            onValueChange = { value ->
+                textField = value
+                onTextChange(value.text)
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 132.dp, max = 220.dp)
@@ -205,7 +219,11 @@ internal fun ReplyComposerBody(
         }
         if (pickerOpen) {
             SmileyPicker(
-                onPick = { smiley: ForumSmiley -> onTextChange(state.text + smiley.code) },
+                onPick = { smiley: ForumSmiley ->
+                    val text = textField.text + smiley.code
+                    textField = TextFieldValue(text, TextRange(text.length))
+                    onTextChange(text)
+                },
             )
         }
 

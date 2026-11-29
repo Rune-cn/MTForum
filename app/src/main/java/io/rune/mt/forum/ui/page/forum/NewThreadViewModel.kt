@@ -135,6 +135,20 @@ data class NewThreadState(
     val draftError: String? = null,
     /** Set once the open draft was deleted on the site; the screen pops afterwards. */
     val draftDeleted: Boolean = false,
+    /**
+     * One-shot programmatic edit of the composer fields.
+     *
+     * While the user types, the text field owns the caret and this class only mirrors it. Rebuilding
+     * the field from [message] on every state change made the caret jump to the end and tore the IME
+     * composing region apart mid-pinyin, because the collected state can lag one frame behind the
+     * field. A programmatic change — image-host `[img]`, emoji, BBCode tag, restored draft — is
+     * therefore published as this event and applied by the page exactly once.
+     */
+    val composerEdit: ComposerEdit? = null,
+    /** Replacement title for the same one-shot event (`null` leaves the title alone). */
+    val composerTitle: String? = null,
+    /** Bumped by every [composerEdit]; the page keys its `LaunchedEffect` on it. */
+    val composerEditSeq: Long = 0L,
 ) {
     val isDraftEdit: Boolean get() = mode is ComposerMode.DraftEdit
 
@@ -391,6 +405,9 @@ class NewThreadViewModel(
                             title = edit.subject,
                             message = edit.message,
                             messageCaret = edit.message.length,
+                            composerEdit = ComposerEdit(edit.message, edit.message.length),
+                            composerTitle = edit.subject,
+                            composerEditSeq = it.composerEditSeq + 1,
                             form = null,
                             isLoadingForm = false,
                             mode = ComposerMode.DraftEdit(
@@ -437,7 +454,13 @@ class NewThreadViewModel(
     fun insertCode() = insertEdit(ComposerText.wrapCode(_state.value.message, _state.value.messageCaret))
 
     private fun insertEdit(edit: ComposerEdit) = _state.update {
-        it.copy(message = edit.text, messageCaret = edit.caret, hostUploadError = null)
+        it.copy(
+            message = edit.text,
+            messageCaret = edit.caret,
+            hostUploadError = null,
+            composerEdit = edit,
+            composerEditSeq = it.composerEditSeq + 1,
+        )
     }
 
     /**
@@ -556,6 +579,8 @@ class NewThreadViewModel(
                                 it.copy(
                                     message = edit.text,
                                     messageCaret = edit.caret,
+                                    composerEdit = edit,
+                                    composerEditSeq = it.composerEditSeq + 1,
                                     isUploadingImage = false,
                                     hostUploadError = null,
                                     imageFeedback = listOf(
@@ -786,6 +811,9 @@ class NewThreadViewModel(
                 title = draft.subject,
                 message = draft.message,
                 messageCaret = draft.message.length,
+                composerEdit = ComposerEdit(draft.message, draft.message.length),
+                composerTitle = draft.subject,
+                composerEditSeq = it.composerEditSeq + 1,
                 pendingDraft = null,
                 restoreImageUris = draft.imageUris,
                 skippedRestoredImages = 0,
